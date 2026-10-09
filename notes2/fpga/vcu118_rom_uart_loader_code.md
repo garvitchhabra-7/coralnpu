@@ -2,7 +2,7 @@
 
 Written 2026-10-09. A walk through `fpga/sw/rom_uart_loader.c`, the board side of the UART loader.
 For why the loader exists, its status and the board tests, see `vcu118_uart_loader.md`. The host
-side is `fpga/uart_loader.py`, whose docstring holds the protocol summary. Line numbers below are
+side is `fpga/uart_loader_lib.py` (with the command line in `fpga/uart_loader.py`), whose docstring holds the protocol summary. Line numbers below are
 as of 2026-10-09.
 
 ## What it is
@@ -75,7 +75,7 @@ Each pass handles one request frame:
    quiet for 100 ms (`uart_drain()`), so leftover payload bytes from a bad frame aren't mistaken
    for the next header. The host waits 0.3 s before retrying for the same reason.
 
-### Frame format (mirrored in `fpga/uart_loader.py`)
+### Frame format (mirrored in `fpga/uart_loader_lib.py`)
 
 ```
 request:  A5 | cmd | 00 00 | arg0 u32 | arg1 u32 | arg2 u32 | crc32 of the first 16 bytes   [+ payload]
@@ -112,7 +112,7 @@ All integers are little-endian. The CRC is CRC-32 (IEEE 802.3), the same as Pyth
 | 10 | BAD_LEN | WRITE length 0 or over 4096 | no |
 | 11 | BAD_BAUD | rate not possible at this clock | no |
 
-The host (`RETRYABLE = {1, 4, 5, 6}` in `uart_loader.py`) retries line errors up to 3 times and
+The host (`RETRYABLE = {1, 4, 5, 6}` in `uart_loader_lib.py`) retries line errors up to 3 times and
 stops on the rest.
 
 ## WRITE in detail (`do_write()`, line 230)
@@ -208,7 +208,7 @@ rates are untested on the board.
 
 | If you want to... | Change | Then |
 |---|---|---|
-| Add a command | `CMD_*` + a `case` in `main()`, plus the same command in `uart_loader.py` (`Loader.command`) | bitstream rebuild |
-| Change the memory map (e.g. smaller SRAM) | `SRAM_END` etc. here **and** the regions in `uart_loader.py` | bitstream rebuild; see `vcu118_image_test_plan.md`, Step 3.1, for all the places |
-| Change the default rate | `DEFAULT_BAUD` here and in `uart_loader.py` | bitstream rebuild (user prefers 115200) |
+| Add a command | `CMD_*` + a `case` in `main()`, plus the same command in `uart_loader_lib.py` (`Loader.command`) | bitstream rebuild |
+| Change the memory map (e.g. smaller SRAM) | `SRAM_END` etc. here **and** the regions in `uart_loader_lib.py` | bitstream rebuild; see `vcu118_image_test_plan.md`, Step 3.1, for all the places |
+| Change the default rate | `DEFAULT_BAUD` here and in `uart_loader_lib.py` | bitstream rebuild (user prefers 115200) |
 | Test without a bitstream | Run the Verilator FPGA sim with `uart_loader.py --port /dev/pts/N --time-scale 1000` (see `vcu118_uart_loader.md`) | a hello-program load took ~35 min in sim |

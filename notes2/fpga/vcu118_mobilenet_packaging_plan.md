@@ -23,6 +23,73 @@ Read first:
 - No bitstream rebuild is needed or wanted for this task. It's all host software plus the
   already-built `mobilenet_vcu118.elf`.
 
+## Decisions (user, 2026-10-09, after the handoff)
+
+These override anything below that says otherwise.
+
+- **Drop Python 3.6.** New rule: `uart_loader_lib`, `uart_loader.py` and the decode code are
+  **stdlib-only and run on any current `python3`** (e.g. `/usr/bin/python3.11`), no 3.6 workarounds.
+  Anything that needs Pillow/numpy runs **only through Bazel** (hermetic Python 3.11.6, Pillow
+  12.1.0, numpy 2.3.4). No uv/Nix environment alongside it, because a second lock
+  file would drift and give different `.bin` files. The Nix fallback goes away.
+- **Why:** output differences come from Pillow/libjpeg-turbo (JPEG decode, resize), not from the
+  Python version. Today's fallback used `getFlake "nixpkgs"` (registry, unpinned), so the committed
+  `.bin` files came from an unrecorded Pillow. From now on, CRC32 goldens in a `py_test` catch any
+  change.
+- **Images out of git, untracked only** (`git rm --cached`, no history rewrite; they stay in
+  `ea5af519` / `378d5a66` on `origin/study`). `fpga/mobilenet_images/{jpg,bin}/` are in
+  `.gitignore`; `fpga/mobilenet_images/.gitattributes` is gone.
+- **Revised (user, later on 2026-10-09): only JPEG samples, no conversion, no genrule, no bundled
+  default set.** `MODULE.bazel` has 7 `http_file`s (the 4 TF images and Coral `parrot`, `hot_dog`,
+  `owl`, Coral pinned to commit `104342d2`); `bazel run //fpga:fetch_mobilenet_images` copies them
+  to `fpga/mobilenet_images/jpg/`, and `mobilenet_run` takes that directory (or any). The 5
+  BMP-sourced images are dropped. The 7 downloads are byte-identical to the previously committed
+  JPEGs, so their input CRC32s are unchanged (checked with Pillow 12.1.0); the README lists them.
+- **Python style:** 4-space indent per the repo's `.style.yapf` (not 2-space as written below).
+  Format with `nix shell nixpkgs#python3Packages.yapf -c yapf -i <files>`.
+- **Arena shrink: not now.** Skip task 6's first bullet.
+- **Binaries:** `mobilenet_run` (+ `_scalar`) and `mobilenet_prep` with `prep`/`decode`.
+
+## Progress
+
+- **Step 1 done** (2026-10-09): `uart_loader_lib.py` + thin `uart_loader.py`, `:uart_loader_lib_test`
+  (11 tests). User ran the test and `bazel run //fpga:uart_loader -- --help`: both OK.
+- **Step 2 done, pending user's Bazel run** (2026-10-09): `mobilenet_lib.py`, `mobilenet_run.py`,
+  `mobilenet_prep.py` (`prep`/`decode`), BUILD targets. Decode output is byte-identical to the
+  old code on three real board logs; the whole runner passed against a pty model of the loader
+  replaying the 12-image log. Pillow 12.1.0 (Bazel's wheel) gives byte-identical `.bin` for all 12
+  stored JPEGs. Batch log (`--log`) now holds only the board console, not the loader's progress.
+- **Follow-ups** (2026-10-09): bundled files are found with `$(rlocationpath)` + the runfiles
+  library (`uart_loader_lib.bundled()`), not a path computed from `__file__`; the runner prints
+  the real `bazel-out` path of the ELF. `uart_loader.py` resolves `--elf`/`--data` against
+  `BUILD_WORKING_DIRECTORY`. New `//fpga:uart_loader_hello_run` (bundled hello ELF, `--expect=PASS`).
+  All scripts import the libraries as top-level modules after putting `fpga/` on `sys.path`.
+- **Step 3 replaced** by the revised image decision above (7 JPEG `http_file`s +
+  `//fpga:fetch_mobilenet_images`).
+- **Step 4 done, pending user's `bazel test`** (2026-10-09): `:uart_loader_lib_test` (14),
+  `:mobilenet_lib_test` (13: decode normal / cut off / not run / wrong input CRC / garbled scores /
+  `MOBILENET FAIL` / single-image log, batch layout, inputs), `:mobilenet_run_test` (4: board
+  sequence, no DONE, `LoaderError`, bad address before touching the board),
+  `:mobilenet_samples_test` (README CRC32s of the 7 samples with the pinned Pillow; fails if a sample
+  changes, checked by swapping one). Fakes in `fpga/loader_fakes.py` (testonly); logs in
+  `fpga/testdata/` (8 KB, cut from the 2026-10-09 board runs). All pass with python3.11 outside
+  Bazel.
+- **Step 5:** the user ran some board tests with the new targets (2026-10-09) and said to move on;
+  which ones and the results aren't recorded. Still worth confirming: `uart_loader_hello_run`, one
+  image, the whole `jpg/` folder (rows as in "Board results"), one image with `_scalar`.
+- **Step 6 done:** yapf (repo `.style.yapf`) on all new/changed Python; pylint clean except
+  too-many-locals/branches in `decode()` and the runner's `main()` (logic moved unchanged);
+  buildifier clean on the new BUILD/MODULE parts (it wants changes only in older code). The
+  C/C++ files only lost their copyright line: clang-format warnings are the same as before (never
+  formatted, left alone), and cpplint now reports `legal/copyright` on the 5 files in `fpga/sw/`;
+  the user chose to let lint flag them. The four `py_test`s are `size = "small"`. Arena shrink skipped.
+- **Step 7 done:** `vcu118_mobilenet.md` (flow, files, commands, Pillow section, sample images,
+  new "Tests" section, open items), `vcu118_image_test_plan.md`, `vcu118_uart_loader.md`,
+  `vcu118_rom_uart_loader_code.md` (pointers to `uart_loader_lib.py`).
+- No Google copyright line in any file written from scratch on `study` (user, 2026-10-09): removed from
+  this session's 9 files and 19 older ones (incl. 4 near-rewrites of upstream files, user's call); the 7
+  files mostly copied from upstream keep it. Apache/SPDX lines stay.
+
 ## Current state (2026-10-09)
 
 | File | What it does now |
@@ -86,8 +153,8 @@ The repo already uses the pattern of option A. Follow these examples:
 
 | New / changed | Contents |
 |---|---|
-| `fpga/uart_loader_lib.py` (new `py_library` `:uart_loader_lib`) | Everything in `uart_loader.py` except argument parsing: `Port`, `Loader`, `LoaderError`, `region_of`, `elf_segments`, the region table, and `monitor()`. **Stdlib only, keep it 3.6-compatible** |
-| `fpga/uart_loader.py` | Thin command-line wrapper around `uart_loader_lib`, same flags and behaviour as today. It must still run as `python3 fpga/uart_loader.py ...` with the host's 3.6 Python, without Bazel: loading `uart_loader_hello` or raw data mustn't need a Bazel run. So it imports `uart_loader_lib` from its own directory (works when both files sit together) and is also a `py_binary` for Bazel users |
+| `fpga/uart_loader_lib.py` (new `py_library` `:uart_loader_lib`) | Everything in `uart_loader.py` except argument parsing: `Port`, `Loader`, `LoaderError`, `region_of`, `elf_segments`, the region table, and `monitor()`. **Stdlib only**, any current `python3` |
+| `fpga/uart_loader.py` | Thin command-line wrapper around `uart_loader_lib`, same flags and behaviour as today. It must still run as `python3 fpga/uart_loader.py ...` with any current host `python3` (e.g. 3.11), without Bazel: loading `uart_loader_hello` or raw data mustn't need a Bazel run. So it imports `uart_loader_lib` from its own directory (works when both files sit together) and is also a `py_binary` for Bazel users |
 | `fpga/mobilenet_lib.py` (new `py_library` `:mobilenet_lib`) | Constants (`IMAGE_ADDR`, `IMAGE_BYTES`, `BATCH_HEADER_ADDR`, `BATCH_MAGIC`, `MAX_IMAGES`), `preprocess_image()`, batch building (`batch_header()`, header + images blob), log parsing (`parse_log`, `parse_scores`, `parse_fields`), `top_k`, `read_reference`, `decode()` |
 | `fpga/mobilenet_run.py` (new `py_binary` `:mobilenet_run`, plus `:mobilenet_run_scalar`) | The `run` command. **Imports `uart_loader_lib` and calls `Loader` directly**: connect, write the ELF segments and the batch, GO, then read the console from the same `Port`. No separate process. Gets the ELF and labels from runfiles |
 | `fpga/mobilenet_prep.py` | Keeps `prep` and `decode` as subcommands (or split them into `mobilenet_prep` / `mobilenet_decode` binaries, whichever reads better), built on `mobilenet_lib` |
@@ -114,7 +181,7 @@ py_library(
     name = "mobilenet_lib",
     srcs = ["mobilenet_lib.py"],
     # Pillow/numpy are only needed by preprocess_image(); import them inside it, so decode still
-    # works with the host's plain Python 3.6.
+    # works with a plain host python3.
 )
 
 [py_binary(
@@ -164,7 +231,7 @@ bazelisk run //fpga:mobilenet_run -- fpga/mobilenet_images/jpg            # all 
 bazelisk run //fpga:mobilenet_run -- fpga/mobilenet_images/bin/owl.bin --log owl.log
 bazelisk run //fpga:mobilenet_run_scalar -- fpga/mobilenet_images/bin/owl.bin
 bazelisk run //fpga:mobilenet_prep -- prep photo.jpg -o photo.bin
-python3 fpga/mobilenet_prep.py decode all.log     # still works on host Python 3.6
+python3 fpga/mobilenet_prep.py decode all.log     # still works with a plain host python3
 python3 fpga/uart_loader.py --elf ... --data ...  # unchanged, no Bazel needed
 ```
 
@@ -183,7 +250,7 @@ Things `bazel run` changes that the code must handle:
 ## Tasks, in order
 
 1. **Split the loader:** `uart_loader_lib.py` + thin `uart_loader.py`. Don't change the protocol or
-   the defaults (115200). Check it still runs with `/usr/bin/python3` (3.6) directly. You can
+   the defaults (115200). Check it still runs directly with a plain host `python3` (e.g. `/usr/bin/python3.11`). You can
    check this yourself with `python3 -m py_compile` and the fake-port test in step 4. The user
    confirms on the board with `uart_loader_hello`.
 2. **Split the MobileNet tool:** `mobilenet_lib.py` + `mobilenet_run.py` (+ `prep`/`decode`
@@ -228,10 +295,7 @@ Things `bazel run` changes that the code must handle:
 - **SRAM size** (timing group B): with the arena at 1.09 MB, shrinking SRAM to 2 MB would leave
   ~0.9 MB of margin. All the places that must change together are in `vcu118_image_test_plan.md`,
   Step 3.1. Needs a bitstream rebuild, so it's separate from this task.
-- **Committing the 12 `.bin` files** (1.8 MB, generated): keep them in git, or generate them in
-  Bazel (a `genrule` running `prep` over `jpg/`) and keep only the JPEGs.
-- **One binary or several:** `mobilenet_run` plus `mobilenet_prep` with subcommands, or separate
-  `prep` / `decode` / `run` binaries.
+- ~~Committing the `.bin` files~~ and ~~one binary or several~~: decided, see "Decisions".
 
 ## Background the next agent may need
 
