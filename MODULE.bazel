@@ -193,3 +193,60 @@ local_repository(
     name = "netlist_test",
     path = "internal/netlist_test",
 )
+
+# Sample images for the VCU118 MobileNet run (fpga/mobilenet_images/README.md).
+# bazel run //fpga:fetch_mobilenet_images copies them into the checkout.
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+_TF_EXAMPLE_IMAGES = "https://storage.googleapis.com/download.tensorflow.org/example_images/"
+
+_CORAL_TEST_DATA = "https://raw.githubusercontent.com/google-coral/test_data/104342d2d3480b3e66203073dac24f4e2dbb4c41/"
+
+http_file(
+    name = "mobilenet_image_grace_hopper",
+    downloaded_file_path = "grace_hopper.jpg",
+    sha256 = "a8ca6d734765703b09728ab47fe59f473d93ae3967fc24c7c0288c3c7adb7130",
+    urls = [_TF_EXAMPLE_IMAGES + "grace_hopper.jpg"],
+)
+
+http_file(
+    name = "mobilenet_image_labrador",
+    downloaded_file_path = "labrador.jpg",
+    sha256 = "d4cb12ea8a768582562e1f1c0c930ea6fc4757f5b66551b986b41498efd75ca1",
+    urls = [_TF_EXAMPLE_IMAGES + "YellowLabradorLooking_new.jpg"],
+)
+
+http_file(
+    name = "mobilenet_image_red_sunflower",
+    downloaded_file_path = "red_sunflower.jpg",
+    sha256 = "ff9b4c356d65c2e9708dd0b07cc4c3f2080996cfdb9db7cee259aca7bcedfe6a",
+    urls = [_TF_EXAMPLE_IMAGES + "592px-Red_sunflower.jpg"],
+)
+
+http_file(
+    name = "mobilenet_image_cat_on_snow",
+    downloaded_file_path = "cat_on_snow.jpg",
+    sha256 = "b571507669ef380d142998cfb174fe0bd658321f0fe6fe1adf9703e6f11f633b",
+    urls = [_TF_EXAMPLE_IMAGES + "320px-Felis_catus-cat_on_snow.jpg"],
+)
+
+http_file(
+    name = "mobilenet_image_parrot",
+    downloaded_file_path = "parrot.jpg",
+    sha256 = "a8fba9e7e29439fa414c13129aad661f2289ff891231920a7c33641b076f1833",
+    urls = [_CORAL_TEST_DATA + "parrot.jpg"],
+)
+
+http_file(
+    name = "mobilenet_image_hot_dog",
+    downloaded_file_path = "hot_dog.jpg",
+    sha256 = "ed6952e022eb71c0d0b1ff068dcee3abed056dfa1852f041c35f138c4ff15b2e",
+    urls = [_CORAL_TEST_DATA + "hot_dog.jpg"],
+)
+
+http_file(
+    name = "mobilenet_image_owl",
+    downloaded_file_path = "owl.jpg",
+    sha256 = "ea9a0e3943bbd0acaeb472a6e66e777d13cf76646f9e42e84cafa931cc8a5bf7",
+    urls = [_CORAL_TEST_DATA + "owl.jpg"],
+)

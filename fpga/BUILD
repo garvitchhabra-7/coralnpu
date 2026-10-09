@@ -1199,6 +1199,30 @@ _IMAGENET_LABELS = "//demos/npu_image_classification:models/imagenet_labels.txt"
     "_scalar",
 ]]
 
+# Sample images, downloaded by Bazel (http_file in MODULE.bazel).
+# bazel run //fpga:fetch_mobilenet_images copies them to
+# fpga/mobilenet_images/jpg/, which git ignores.
+filegroup(
+    name = "mobilenet_sample_images",
+    srcs = ["@mobilenet_image_%s//file" % name for name in [
+        "grace_hopper",
+        "labrador",
+        "red_sunflower",
+        "cat_on_snow",
+        "parrot",
+        "hot_dog",
+        "owl",
+    ]],
+)
+
+py_binary(
+    name = "fetch_mobilenet_images",
+    srcs = ["fetch_mobilenet_images.py"],
+    args = ["$(rlocationpaths :mobilenet_sample_images)"],
+    data = [":mobilenet_sample_images"],
+    deps = [":uart_loader_lib"],
+)
+
 # Decoding, batch layout and inputs; logs in testdata/ are cut from board runs.
 py_test(
     name = "mobilenet_lib_test",
@@ -1223,6 +1247,24 @@ py_test(
         ":loader_fakes",
         ":mobilenet_lib",
         ":uart_loader_lib",
+    ],
+)
+
+# The samples' input CRC32s with the pinned Pillow/numpy, against the README.
+# Needs the http_file downloads (network or Bazel's cache).
+py_test(
+    name = "mobilenet_samples_test",
+    size = "small",
+    srcs = ["mobilenet_samples_test.py"],
+    data = [
+        "mobilenet_images/README.md",
+        ":mobilenet_sample_images",
+    ],
+    env = {"MOBILENET_SAMPLES": "$(rlocationpaths :mobilenet_sample_images)"},
+    deps = [
+        ":mobilenet_lib",
+        requirement("numpy"),
+        requirement("Pillow"),
     ],
 )
 
