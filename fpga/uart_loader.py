@@ -50,6 +50,7 @@ DEFAULT_BAUD = 115200
 MAX_WRITE_BYTES = 4096
 BAUD_FALLBACK_SECONDS = 3.0
 RETRIES = 3
+PROGRESS_BAR_WIDTH = 30
 
 ITCM = (0x00000000, 0x00100000)
 DTCM = (0x00100000, 0x001F0000)  # The top 64 KB belongs to the loader.
@@ -235,13 +236,18 @@ class Loader:
       self.command("W", addr + off, len(chunk), zlib.crc32(chunk), chunk,
                    timeout=1.0)
       if not self.verbose:
-        print("\r  0x%08x: %d / %d bytes" % (addr, off + len(chunk),
-                                             len(data)),
+        done = off + len(chunk)
+        filled = PROGRESS_BAR_WIDTH * done // len(data)
+        print("\r  0x%08x: [%s%s] %3d%%  %d / %d bytes" %
+              (addr, "#" * filled, "." * (PROGRESS_BAR_WIDTH - filled),
+               100 * done // len(data), done, len(data)),
               end="")
         sys.stdout.flush()
     elapsed = time.monotonic() - start
-    print("\r  0x%08x: %d bytes in %.1f s (%.1f KB/s)" %
-          (addr, len(data), elapsed, len(data) / 1024.0 / max(elapsed, 1e-6)))
+    # Pad so the summary fully overwrites the progress line.
+    print("\r  0x%08x: %d bytes in %.1f s (%.1f KB/s)%s" %
+          (addr, len(data), elapsed, len(data) / 1024.0 / max(elapsed, 1e-6),
+           " " * PROGRESS_BAR_WIDTH))
     # Read-back check. Generous timeout: DDR reads are slow from the core.
     crc = self.command("C", addr, len(data), timeout=2.0 + len(data) / 50e3)
     if crc != zlib.crc32(data):
