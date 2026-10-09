@@ -5,6 +5,8 @@ instead of an FTDI/SPI adapter or JTAG-to-AXI (`vcu118_image_test_plan.md`).
 
 Working rules as in `vcu118_uart_ila_debug.md`: the user runs Bazel, Vivado and the board.
 
+A walk through the board-side code: `vcu118_rom_uart_loader_code.md`.
+
 ## Status
 
 | Step | State |

@@ -40,6 +40,23 @@ changes.
 
 ## Next task: MobileNet v1 on the board
 
+### Progress (2026-10-09)
+
+Steps 1 and 2 are done and ran on the board. **How to use it: `vcu118_mobilenet.md`.**
+- `fpga/sw/mobilenet_vcu118.cc`, targets `//fpga:mobilenet_vcu118` (RVV) and
+  `//fpga:mobilenet_vcu118_scalar` (`-DSCALAR_ONLY`). Arena 2 MB in `.extbss`, image from DDR
+  `0xC0000000` (was `0x80100000` until 2026-10-09), trap handler on UART, prints all 1000 scores as `OUT` lines.
+- `fpga/mobilenet_prep.py`: `prep` (image → int8 `.bin`, needs Pillow/numpy), `decode`
+  (console log → top-5 + comparison with a reference; stdlib, runs on the host's Python 3.6) and
+  `run IMAGE` (prep (through Nix's python3 if needed) + uart_loader + decode in one step; warns if
+  the board's input CRC differs). Ran on the board 2026-10-09 with grace_hopper: works.
+- `fpga/mobilenet_images/`: 12 test images (TensorFlow example images + Google Coral
+  `test_data`), `jpg/` viewable and `bin/` board input, made with Pillow from Nix
+  (`python3.withPackages`). Sources and CRC32s in its `README.md`.
+- **Measured `arena_used_bytes()` = 1139692 (1.09 MB).** Too big for DTCM, so the arena stays in
+  SRAM. For the SRAM-size decision (Step 3.1): 2 MB SRAM would leave ~0.9 MB margin. The 2 MB arena
+  in the program can shrink to ~1.25 MB. Neither change has been made.
+
 ### What exists
 
 | Item | Where |
