@@ -1,2 +1,0 @@
-# The board-input images are raw bytes: never convert line endings or diff them as text.
-*.bin binary
