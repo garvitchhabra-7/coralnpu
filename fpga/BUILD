@@ -1072,6 +1072,39 @@ filegroup(
     output_group = "vmem_file",
 )
 
+# Host side of the ROM UART loader. uart_loader.py also runs without Bazel, with
+# a plain python3, as long as uart_loader_lib.py sits next to it.
+py_library(
+    name = "uart_loader_lib",
+    srcs = ["uart_loader_lib.py"],
+    # Only imported by bundled(), i.e. under Bazel.
+    deps = ["@bazel_tools//tools/python/runfiles"],
+)
+
+py_binary(
+    name = "uart_loader",
+    srcs = ["uart_loader.py"],
+    deps = [":uart_loader_lib"],
+)
+
+# Fake port and loader for the tests below and the MobileNet ones.
+py_library(
+    name = "loader_fakes",
+    testonly = True,
+    srcs = ["loader_fakes.py"],
+    deps = [":uart_loader_lib"],
+)
+
+py_test(
+    name = "uart_loader_lib_test",
+    size = "small",
+    srcs = ["uart_loader_lib_test.py"],
+    deps = [
+        ":loader_fakes",
+        ":uart_loader_lib",
+    ],
+)
+
 # First program to load with uart_loader.py.
 coralnpu_v2_binary(
     name = "uart_loader_hello",
@@ -1082,6 +1115,20 @@ coralnpu_v2_binary(
         ":clk",
         ":uart",
     ],
+)
+
+# bazel run //fpga:uart_loader_hello_run: builds uart_loader_hello, loads and
+# starts it, and exits 0 once it prints PASS. Checks the loader end to end.
+py_binary(
+    name = "uart_loader_hello_run",
+    srcs = ["uart_loader.py"],
+    args = [
+        "--bundled-elf=$(rlocationpath :uart_loader_hello.elf)",
+        "--expect=PASS",
+    ],
+    data = [":uart_loader_hello.elf"],
+    main = "uart_loader.py",
+    deps = [":uart_loader_lib"],
 )
 
 # MobileNet v1 0.25 224 int8, loaded with uart_loader.py; the image comes from
@@ -1115,6 +1162,80 @@ coralnpu_v2_binary(
     dtcm_size_kbytes = 1024,
     itcm_size_kbytes = 1024,
     deps = _MOBILENET_VCU118_DEPS,
+)
+
+# Host side of the MobileNet run. mobilenet_lib needs Pillow/numpy only for
+# preprocess_image(), so decode also works with a plain python3.
+py_library(
+    name = "mobilenet_lib",
+    srcs = ["mobilenet_lib.py"],
+    deps = [":uart_loader_lib"],
+)
+
+_IMAGENET_LABELS = "//demos/npu_image_classification:models/imagenet_labels.txt"
+
+# bazel run //fpga:mobilenet_run[_scalar] -- IMAGES...: builds the ELF, loads
+# it and the images through the ROM UART loader, decodes the results.
+[py_binary(
+    name = "mobilenet_run" + suffix,
+    srcs = ["mobilenet_run.py"],
+    args = [
+        "--bundled-elf=$(rlocationpath :mobilenet_vcu118%s.elf)" % suffix,
+        "--bundled-labels=$(rlocationpath %s)" % _IMAGENET_LABELS,
+    ],
+    data = [
+        ":mobilenet_vcu118%s.elf" % suffix,
+        _IMAGENET_LABELS,
+    ],
+    main = "mobilenet_run.py",
+    deps = [
+        ":mobilenet_lib",
+        ":uart_loader_lib",
+        requirement("numpy"),
+        requirement("Pillow"),
+    ],
+) for suffix in [
+    "",
+    "_scalar",
+]]
+
+# Decoding, batch layout and inputs; logs in testdata/ are cut from board runs.
+py_test(
+    name = "mobilenet_lib_test",
+    size = "small",
+    srcs = ["mobilenet_lib_test.py"],
+    data = glob(["testdata/mobilenet_*.log"]) + [_IMAGENET_LABELS],
+    env = {"MOBILENET_LABELS": "$(rlocationpath %s)" % _IMAGENET_LABELS},
+    deps = [":mobilenet_lib"],
+)
+
+# The runner's board sequence against a recording fake loader.
+py_test(
+    name = "mobilenet_run_test",
+    size = "small",
+    srcs = [
+        "mobilenet_run.py",
+        "mobilenet_run_test.py",
+    ],
+    data = glob(["testdata/mobilenet_*.log"]),
+    main = "mobilenet_run_test.py",
+    deps = [
+        ":loader_fakes",
+        ":mobilenet_lib",
+        ":uart_loader_lib",
+    ],
+)
+
+py_binary(
+    name = "mobilenet_prep",
+    srcs = ["mobilenet_prep.py"],
+    args = ["--bundled-labels=$(rlocationpath %s)" % _IMAGENET_LABELS],
+    data = [_IMAGENET_LABELS],
+    deps = [
+        ":mobilenet_lib",
+        requirement("numpy"),
+        requirement("Pillow"),
+    ],
 )
 
 genrule(

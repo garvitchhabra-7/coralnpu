@@ -14,6 +14,12 @@ load("@coralnpu_hw//third_party/python:requirements.bzl", "requirement")
 load("//rules:coralnpu_v2.bzl", "collect_coralnpu_elfs", "coralnpu_v2_binary")
 load("//rules:utils.bzl", "generate_cc_arrays")
 
+# Used by the VCU118 MobileNet host tools.
+exports_files(
+    ["models/imagenet_labels.txt"],
+    visibility = ["//fpga:__pkg__"],
+)
+
 generate_cc_arrays(
     name = "mobilenet_v1_0_25_224_int8_cc",
     src = "models/mobilenet_v1_0.25_224_int8.tflite",
