@@ -1084,6 +1084,39 @@ coralnpu_v2_binary(
     ],
 )
 
+# MobileNet v1 0.25 224 int8, loaded with uart_loader.py; the image comes from
+# DDR (see sw/mobilenet_vcu118.cc and mobilenet_prep.py).
+_MOBILENET_VCU118_DEPS = [
+    ":clk",
+    ":gpio",
+    ":uart",
+    "//demos/npu_image_classification:mobilenet_v1_0_25_224_int8_lib",
+    "@tflite_micro//tensorflow/lite/micro:micro_framework",
+    "@tflite_micro//tensorflow/lite/micro:op_resolvers",
+]
+
+coralnpu_v2_binary(
+    name = "mobilenet_vcu118",
+    srcs = ["sw/mobilenet_vcu118.cc"],
+    dtcm_size_kbytes = 1024,
+    itcm_size_kbytes = 1024,
+    deps = _MOBILENET_VCU118_DEPS + [
+        "//sw/opt:rvv_opt",
+        "//sw/opt/litert-micro:conv",
+        "//sw/opt/litert-micro:depthwise_conv",
+    ],
+)
+
+# Reference kernels, to tell kernel problems from memory problems.
+coralnpu_v2_binary(
+    name = "mobilenet_vcu118_scalar",
+    srcs = ["sw/mobilenet_vcu118.cc"],
+    copts = ["-DSCALAR_ONLY"],
+    dtcm_size_kbytes = 1024,
+    itcm_size_kbytes = 1024,
+    deps = _MOBILENET_VCU118_DEPS,
+)
+
 genrule(
     name = "unpack_ispyocto",
     srcs = ["@ispyocto//:ispyocto_rtl_files"],
