@@ -752,12 +752,24 @@ VCU118_COMMON_CORES = [
     "//fpga/ip/ispyocto:ispyocto_core",
 ] + DDR_VCU118_CORES
 
+# VCU118 builds the vector (RVV only) subsystem for now. Suffixes keep the original
+# target names: build_chip_vcu118_* (8 KB / 32 KB) and build_chip_vcu118_*_highmem.
+_VCU118_MEM_CONFIGS = [
+    dict(c, suffix = suffix)
+    for c in _ALL_CONFIGS
+    for name, suffix in [
+        ("vector_normal", ""),
+        ("vector_highmem", "_highmem"),
+    ]
+    if c["name"] == name
+]
+
 # VCU118 ROM images: no SPI flash on VCU118, so the highmem ROM holds the UART loader
 # (sw/rom_uart_loader.c) instead of the flash bootloader. Default mem config keeps the
 # upstream image.
 _VCU118_ROM_VMEM = {
-    "default": (":rom_test_vmem", "$(location :rom_test_vmem)"),
-    "highmem": (":rom_uart_loader_highmem_vmem", "$(location :rom_uart_loader_highmem_vmem)"),
+    "vector_normal": (":rom_test_vmem", "$(location :rom_test_vmem)"),
+    "vector_highmem": (":rom_uart_loader_highmem_vmem", "$(location :rom_uart_loader_highmem_vmem)"),
 }
 
 # Generate VCU118 build targets (bitstream, synth_only, and elab_only)
@@ -778,7 +790,7 @@ _VCU118_NAME_MAP = {
         ] if b["is_rom"] else []) + (["--pnr=none"] if build_type in ("synth_only", "elab_only") else []),
         "target": "elab" if build_type == "elab_only" else "synth",
     }
-    for m in _MEM_CONFIGS
+    for m in _VCU118_MEM_CONFIGS
     for b in _BOOT_MODES
     for build_type in [
         "bitstream",
@@ -813,7 +825,7 @@ template_rule(
         ] + ([_VCU118_ROM_VMEM[m["name"]][0]] if b["is_rom"] else []),
         tags = ["manual"],
     )
-    for m in _MEM_CONFIGS
+    for m in _VCU118_MEM_CONFIGS
     for b in _BOOT_MODES
 ]
 
