@@ -1,6 +1,6 @@
 # VCU118 — MobileNet Image Classification
 
-Written 2026-10-09. How to classify an image with MobileNet v1 on the VCU118: what runs where,
+Written 2026-10-09, host tools repackaged with Bazel the same day. How to classify an image with MobileNet v1 on the VCU118: what runs where,
 the commands, the output, and the open items. The plan this came from is
 `vcu118_image_test_plan.md`; the loader it relies on is `vcu118_uart_loader.md`.
 
@@ -10,13 +10,14 @@ Working rules as in `vcu118_uart_ila_debug.md`: the user runs Bazel, Vivado and 
 
 | | |
 |---|---|
-| Board run | **Works** (user, 2026-10-09): all 12 images in one batch with the RVV build, every check `ok` (input CRCs, output CRCs, all images ran). grace_hopper matches the npusim result recorded in `demos/npu_image_classification/doc/overview.md` (academic gown, −103) |
+| Board run | **Works** (user, 2026-10-09): all 12 images in one batch with the RVV build, every check `ok` (input CRCs, output CRCs, all images ran). grace_hopper matches the npusim result recorded in `demos/npu_image_classification/doc/overview.md` (academic gown, −103). With the repackaged Bazel tools the user ran some board tests on 2026-10-09 (which ones and their results not recorded here yet) |
 | Accuracy | **Poor, and it's the model, not the board.** Top-1 is wrong for most images and the scores are nearly flat (top-1 around −103 to −125, i.e. ≤ 10 % probability). See "Board results" below |
 | Bitstream | `fpga/bitstreams/vcu118_highmem_rom_2026-10-07_183310/` (ROM UART loader). No rebuild needed: everything below is software loaded over UART |
 | Model | MobileNet v1 0.25 224 int8 (597 KB), compiled into the program (ITCM) |
 | Arena | `arena_used_bytes()` = **1139692** (1.09 MB), in SRAM (`.extbss`); the program reserves 2 MB |
 | ELF | ITCM segment `0xc2070` = 795 KB, DTCM 112 bytes, SRAM 0 bytes to send (arena is NOLOAD) |
 | Inference time | **24.55 s per image** measured on the board (≈ 860 M cycles at 35 MHz), about 1.9× npusim's ~446 M cycles. See "Board results" |
+| Host tools | Bazel targets (`//fpga:mobilenet_run`, `:mobilenet_prep`, `:fetch_mobilenet_images`), hermetic Python 3.11.6 with pinned Pillow 12.1.0 / numpy 2.3.4; `py_test`s for decode, batch layout, the runner and the sample inputs. How it was done: `vcu118_mobilenet_packaging_plan.md` |
 | Time per run | ~70 s to load the ELF once, then per image ~14 s to load at 115200 baud (estimated) and 24.5 s of inference (measured). All 12 images: about 70 s + 12 × 39 s ≈ 9 min |
 
 ## The flow
@@ -24,15 +25,16 @@ Working rules as in `vcu118_uart_ila_debug.md`: the user runs Bazel, Vivado and 
 ```
  host (synthesia)                                      board (VCU118, core at 35 MHz)
  ─────────────────                                     ───────────────────────────────
- image1.jpg … imageN.jpg (any size/format)
-   │  mobilenet_prep.py prep   resize 224×224 bilinear,
-   ▼                           uint8 − 128 → int8 HWC
- N × .bin (150528 bytes each)
-   │  run: batch.bin = 16-byte header + images back to back
-   │  uart_loader.py ──── UART1 /dev/ttyUSB4, 115200 ────▶ ROM loader
+ bazel run //fpga:mobilenet_run -- image1.jpg … imageN.jpg (any size/format, or a directory)
+   │  Bazel builds mobilenet_vcu118.elf first
+   │  preprocess (mobilenet_lib)   resize 224×224 bilinear,
+   ▼                               uint8 − 128 → int8 HWC
+ N × 150528 bytes, in memory
+   │  batch = 16-byte header + images back to back
+   │  uart_loader_lib.Loader ── UART1 /dev/ttyUSB4, 115200 ──▶ ROM loader
    │    ELF PT_LOAD segments                                 → ITCM (code + model, by DMA)
    │                                                         → DTCM (.data)
-   │    --data batch.bin@0xBFFFFFF0                          → DDR (after calibration)
+   │    batch @ 0xBFFFFFF0                                   → DDR (after calibration)
    │    each region: read-back CRC by the core
    │    GO 0x0 ─────────────────────────────────────────▶ mobilenet_vcu118.elf
    │                                                         wait for DDR calibration
@@ -44,11 +46,12 @@ Working rules as in `vcu118_uart_ila_debug.md`: the user runs Bazel, Vivado and 
    │  ◀──────────────── console text ──────────────────────    scores, top-5
    │                                                         MOBILENET DONE, core halts
    ▼
- mobilenet_prep.py decode
+ decode (mobilenet_lib), on the console read from the same port
    per image: top-5 with labels and checks; summary table
 ```
 
-`mobilenet_prep.py run` does all three host steps (prep, load, decode) in one command.
+`mobilenet_run` does all three host steps (preprocess, load, decode) in one process; there is no
+separate loader process and no temporary files.
 
 ## Files
 
@@ -56,56 +59,66 @@ Working rules as in `vcu118_uart_ila_debug.md`: the user runs Bazel, Vivado and 
 |---|---|
 | `fpga/sw/mobilenet_vcu118.cc` | Board program, based on `demos/npu_image_classification/classify_npu.cc` |
 | `fpga/BUILD` | `//fpga:mobilenet_vcu118` (RVV kernels) and `//fpga:mobilenet_vcu118_scalar` (`-DSCALAR_ONLY`, TFLM reference kernels); both 1 MB ITCM / 1 MB DTCM |
-| `fpga/mobilenet_prep.py` | Host side: `prep`, `decode`, `run`. `decode`/`run` are stdlib-only (host Python 3.6); `prep` needs Pillow + numpy |
-| `fpga/uart_loader.py` | The generic loader client; shows a progress bar per region |
-| `fpga/mobilenet_images/` | 12 test images: `jpg/` viewable, `bin/` ready-made board input, `README.md` with sources, expected classes and CRC32s |
-| `demos/image_classification/models/imagenet_labels.txt` | Labels (1001 lines, line 0 is `background`) |
+| `fpga/mobilenet_run.py` | `//fpga:mobilenet_run` and `:mobilenet_run_scalar`: preprocess, load, run, decode. Bundles its ELF and the labels |
+| `fpga/mobilenet_prep.py` | `//fpga:mobilenet_prep`: `prep` (image → `.bin`) and `decode` (log → results). `decode` also runs with a plain `python3` |
+| `fpga/mobilenet_lib.py` | Shared: constants, `preprocess_image()`, batch building, log parsing, `decode()`. Imports Pillow/numpy only inside `preprocess_image()` |
+| `fpga/uart_loader_lib.py`, `fpga/uart_loader.py` | The generic loader client (library + command line), see `vcu118_uart_loader.md` |
+| `fpga/fetch_mobilenet_images.py` | `//fpga:fetch_mobilenet_images`: copies the sample images into the checkout |
+| `fpga/mobilenet_images/README.md` | The sample images: sources, expected classes, input CRC32s. The images themselves aren't in git |
+| `fpga/*_test.py`, `fpga/loader_fakes.py`, `fpga/testdata/` | Tests (see "Tests") |
+| `demos/npu_image_classification/models/imagenet_labels.txt` | Labels (1001 lines, line 0 is `background`) |
 
 ## Running it
 
 Once per session: program the FPGA (`fpga/program_vcu118.tcl`) and close any `screen` on
 `/dev/ttyUSB4` (only one program can hold it).
 
+All commands run inside the FHS shell; `bazel run` rebuilds the ELF if needed.
+
 ```bash
-# Build (inside the FHS shell)
-bazelisk build //fpga:mobilenet_vcu118 //fpga:mobilenet_vcu118_scalar
+# Once: get the sample images into fpga/mobilenet_images/jpg/ (git ignores them)
+bazelisk run //fpga:fetch_mobilenet_images
 
 # Run: images in any format Pillow reads, prepared .bin files, or directories of them.
-# Everything given is classified in one load.
-python3 fpga/mobilenet_prep.py run fpga/mobilenet_images/bin/parrot.bin
-python3 fpga/mobilenet_prep.py run fpga/mobilenet_images/bin --log all.log    # all 12
-python3 fpga/mobilenet_prep.py run ~/a.jpg ~/b.png fpga/mobilenet_images/bin/owl.bin
-python3 fpga/mobilenet_prep.py run fpga/mobilenet_images/bin/owl.bin --scalar
+# Everything given is classified in one load. Paths are relative to where you run bazel.
+bazelisk run //fpga:mobilenet_run -- fpga/mobilenet_images/jpg/parrot.jpg
+bazelisk run //fpga:mobilenet_run -- fpga/mobilenet_images/jpg --log all.log   # the whole folder
+bazelisk run //fpga:mobilenet_run -- ~/a.jpg ~/b.png photo.bin
+bazelisk run //fpga:mobilenet_run_scalar -- fpga/mobilenet_images/jpg/owl.jpg  # reference kernels
 ```
+
+The run prints which program it loads and when it was built, e.g.
+`program: mobilenet_vcu118.elf, built 2026-10-09 14:41:24 (12 min ago)`.
 
 Press **CPU_RESET** between runs: the program halts the core when it finishes, and the reset brings
 the ROM loader back.
 
-`run` options:
+`mobilenet_run` options:
 
 | Option | Default | What |
 |---|---|---|
-| `--elf` | newest `bazel-out/*/bin/fpga/mobilenet_vcu118.elf` | program to load |
-| `--scalar` | off | use `mobilenet_vcu118_scalar.elf` instead |
+| `--elf` | the ELF the target bundles | another program to load, e.g. an archived build |
 | `--port` | `/dev/ttyUSB4` | UART1 of the board |
 | `--monitor` | 120 + 30 per image | seconds to wait for `MOBILENET DONE` after GO |
 | `--log` | none | also save the console output |
 | `--reference` | none | compare all 1000 scores (see Checking results); one image only |
 
-A directory expands to its `.bin` files if it has any, otherwise to all its files, sorted by name.
-Up to 1024 images per run (the board's limit, ~147 MB of DDR).
+A directory expands to its `.bin` files if it has any, otherwise to all its files (except
+dotfiles and `README.md`), sorted by name. The batch header gets however many there are, up to
+1024 per run (the board's limit, ~147 MB of DDR).
 
 The steps can also run separately, for one image:
 
 ```bash
-python3 fpga/mobilenet_prep.py prep photo.jpg -o photo.bin         # needs Pillow + numpy
-python3 fpga/uart_loader.py --elf <mobilenet_vcu118.elf> \
+bazelisk run //fpga:mobilenet_prep -- prep photo.jpg -o photo.bin
+bazelisk run //fpga:uart_loader -- --elf <mobilenet_vcu118.elf> \
   --data photo.bin@0xC0000000 --expect "MOBILENET DONE" --monitor 300 | tee run.log
-python3 fpga/mobilenet_prep.py decode run.log [--reference ref.npy]
+python3 fpga/mobilenet_prep.py decode run.log [--reference ref.npy]   # plain python3 is enough
 ```
 
 Without a batch header the program runs one image from `0xC0000000`, so a plain `--data` still
-works. For several images by hand, build the header yourself (see Batch layout) or use `run`.
+works. For several images by hand, build the header yourself (see Batch layout) or use
+`mobilenet_run`.
 
 ### Batch layout
 
@@ -115,7 +128,7 @@ works. For several images by hand, build the header yourself (see Batch layout) 
 | `0xBFFFFFF0` | header, 4 × u32 little-endian: magic `0x54424E4D` ("MNBT"), count, image size (150528), 0 |
 | `0xC0000000 + i × 150528` | image `i`, for `i` in 0 … count − 1 (1024 images reach `0xC9300000`) |
 
-`run` sends header and images as one `--data` region, so the loader checks the whole batch with
+`mobilenet_run` sends header and images as one region, so the loader checks the whole batch with
 one read-back CRC. The program clears the magic after reading it: DDR keeps its contents across
 CPU_RESET, and a stale header from an earlier batch would otherwise make a later single-image
 load run the old count. Images are kept at the same addresses as the single-image case, so image 0
@@ -124,7 +137,7 @@ is always at `0xC0000000`.
 **Address history.** Until 2026-10-09 the images started at `0x80100000` (header `0x800FFFF0`),
 which left only 1 MB of DDR below them for the program. They moved to `0xC0000000` on 2026-10-09 to
 free 1 GB for program code or data in DDR. The address is a contract between `IMAGE_ADDR` in
-`fpga/mobilenet_prep.py` and `kImageAddr` in `fpga/sw/mobilenet_vcu118.cc`: change both together.
+`fpga/mobilenet_lib.py` and `kImageAddr` in `fpga/sw/mobilenet_vcu118.cc`: change both together.
 The ROM loader isn't involved; it accepts any address in `0x80000000`–`0xFFFFFFFF`. Before the
 move, test T1 checked that the upper DDR is reachable on the current bitstream: 256 KB of random
 data at `0xA0000000`, `0xC0000000` and `0xFFFC0000`, all with read-back CRC ok (user,
@@ -133,10 +146,16 @@ results" (user, 2026-10-09).
 
 ### Preprocessing and Pillow
 
-The host's `/usr/bin/python3` (3.6) has no Pillow or numpy. When `run` gets an image instead of a
-`.bin`, it preprocesses it in a Nix Python
-(`nix shell --impure --expr 'with import (builtins.getFlake "nixpkgs") {}; python3.withPackages (p: [p.pillow p.numpy])'`).
-The first call fetches that environment from the Nix cache; later calls start quickly.
+Preprocessing runs only under Bazel, with its hermetic Python 3.11.6 and the Pillow 12.1.0 /
+numpy 2.3.4 wheels from the lock file. That pins the JPEG decoder and the resize, which are what
+decide the input bytes; the Python version doesn't. `//fpga:mobilenet_samples_test` checks the
+samples' input CRC32s, so an upgrade that changes them fails there. (Until 2026-10-09 a Nix Python
+from the unpinned registry did this; Pillow 12.1.0 gives byte-identical inputs for all images
+made that way.)
+
+What doesn't need Pillow uses only the standard library and also runs with a plain `python3`
+(tested with `/usr/bin/python3.11` and `python3.12`): `uart_loader.py` and `mobilenet_prep.py decode`.
+Host Python 3.6 support was dropped.
 
 ### Input images
 
@@ -148,8 +167,12 @@ The first call fetches that environment from the Nix cache; later calls start qu
 - The model only knows the 1000 ImageNet classes, and 0.25 is the smallest MobileNet v1, so the
   top-1 is often wrong even on clean photos. There is no sunflower class, for example ("daisy" is
   the closest).
-- To add an image to the set: put the JPEG in `fpga/mobilenet_images/jpg/`, make the `.bin` with
-  `prep`, and add a row to its `README.md`.
+- **Sample images:** `bazel run //fpga:fetch_mobilenet_images` puts 7 JPEGs in
+  `fpga/mobilenet_images/jpg/` (4 TensorFlow example images, 3 from Google Coral `test_data`,
+  downloaded by Bazel and checked by sha256). Any other image can go in the same folder. To make
+  one a permanent sample: add an `http_file` to `MODULE.bazel`, its name to
+  `:mobilenet_sample_images` in `fpga/BUILD`, and a row to the README. `mobilenet_samples_test`
+  then insists on the row's CRC32.
 
 ## What the board prints
 
@@ -183,7 +206,7 @@ waiting at once. Reasons: `DDR calibration timeout` (5 s), `bad image count`, `b
 `decode` splits the log at the `IMAGE` lines, prints each image's labelled top-5, and with more
 than one image a summary table (top-1, score, ms, check). It checks:
 - each `output crc32` against the parsed `OUT` lines (catches a garbled console);
-- in `run`, each board `input crc32` against the file that was sent;
+- in `mobilenet_run`, each board `input crc32` against the image that was sent;
 - that every image ran (`INCOMPLETE` / `NOT RUN` rows) and that the log reaches `MOBILENET DONE`.
 
 Any failed check prints a `WARNING` and makes the command exit with status 1. `decode` also reads
@@ -207,7 +230,10 @@ logs from before batches (no `IMAGE` lines).
 
 ## Board results (2026-10-09)
 
-RVV build, all 12 images in one batch (user's run). Every row's check was `ok`.
+RVV build, all 12 images in one batch (user's run, before the repackaging). Every row's check was
+`ok`. The current sample set is the 7 JPEG sources (grace_hopper, labrador, red_sunflower,
+cat_on_snow, parrot, hot_dog, owl); their inputs are unchanged, so their rows still apply. The other
+5 came from BMP files converted to JPEG and are no longer fetched.
 
 | # | Image | Board top-1 | Score | Invoke ms |
 |---|---|---|---|---|
@@ -264,10 +290,27 @@ which holds all activations, is in SRAM behind the crossbar, not in a TCM. Ideas
 with `mcycle` per layer, keep small activations in DTCM, or check how much of the time is conv kernels
 falling back to reference code ("Fallback kernel" in `model-preparation.md`).
 
+## Tests
+
+```bash
+bazelisk test //fpga:uart_loader_lib_test //fpga:mobilenet_lib_test \
+  //fpga:mobilenet_run_test //fpga:mobilenet_samples_test
+```
+
+| Target | Checks |
+|---|---|
+| `:uart_loader_lib_test` | Memory regions, ELF parsing, `load()` order, console capture (`expect` split across reads, nothing dropped), paths under `bazel run`, the `program:` line |
+| `:mobilenet_lib_test` | `decode` on a 2-image board log and on broken copies of it (cut off, image not run, wrong input CRC, garbled scores, `MOBILENET FAIL`), an old single-image log; batch layout; directory expansion |
+| `:mobilenet_run_test` | The runner against a recording fake loader: ELF segments, then the batch at `0xBFFFFFF0`, then GO; no `MOBILENET DONE`; loader errors; a bad address is refused before anything is sent |
+| `:mobilenet_samples_test` | The 7 samples' input CRC32s (pinned Pillow) against the README. Needs the downloads (network or Bazel's cache) |
+
+The logs in `fpga/testdata/` are cut from the 2026-10-09 board runs. None of the tests needs the
+board, the RISC-V build or a serial port.
+
 ## Checking results
 
 - **Image arrived intact:** board `input crc32` = the CRC32 column in
-  `fpga/mobilenet_images/README.md` (or what `prep` printed). Note that the loader has already
+  `fpga/mobilenet_images/README.md` (or what `mobilenet_run` / `prep` printed). Note that the loader has already
   checked the DDR region with a read-back CRC before GO.
 - **Exact scores:** the board should match npusim byte for byte (same kernels, same int8 input).
   Make a reference with
@@ -284,8 +327,6 @@ falling back to reference code ("Fallback kernel" in `model-preparation.md`).
 
 ## Open items
 
-- **Packaging the host tools with Bazel** (no subprocess call to `uart_loader.py`, ELF and Pillow
-  from Bazel, tests): planned in `vcu118_mobilenet_packaging_plan.md`, not started.
 - **Accuracy:** re-convert the int8 model with correct calibration (see "Board results"). Then
   update the "expected class" column in `fpga/mobilenet_images/README.md` with measured results.
 - **Speed:** find where the extra ~410 M cycles over npusim go (see "Board results").

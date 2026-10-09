@@ -26,7 +26,10 @@ A walk through the board-side code: `vcu118_rom_uart_loader_code.md`.
 | `fpga/sw/rom_uart_loader.c` | ROM program (target `//fpga:rom_uart_loader_highmem`, vmem `..._vmem`) |
 | `fpga/sw/rom_boot/rom_loader_highmem.ld` | Like `rom_highmem.ld`, but the loader's RAM is `0x001F0000`–`0x001FFFFF` |
 | `fpga/sw/uart_loader_hello.c` | First program to load (`//fpga:uart_loader_hello`, 1 MB/1 MB TCM) |
-| `fpga/uart_loader.py` | Host side, stdlib only (runs with the RHEL8 `/usr/bin/python3` 3.6). Docstring has the protocol |
+| `fpga/uart_loader_lib.py` | Host side: port, protocol client, region table, `monitor()`. Stdlib only. Docstring has the protocol |
+| `fpga/uart_loader.py` | Command line on top of it (`//fpga:uart_loader`, or `python3 fpga/uart_loader.py` with any current python3; 3.6 is no longer supported) |
+| `//fpga:uart_loader_hello_run` | Builds `uart_loader_hello`, loads it, exits 0 on `PASS`: the end-to-end check |
+| `//fpga:uart_loader_lib_test` | Unit tests (no board) |
 | `fpga/BUILD` | `_VCU118_ROM_VMEM["highmem"]` now points to the loader, so every `*_highmem_rom` VCU118 build bakes it in |
 | `fpga/rtl/chip_verilator.sv` | Sim only: the uartdpi models now drive the SoC's UART RX inputs |
 
@@ -112,5 +115,6 @@ bazelisk build //fpga:build_chip_vcu118_elab_only_highmem_rom
 bazelisk run //fpga:archive_chip_vcu118_bitstream_highmem_rom
 ```
 On the board: open `ttyUSB4` first to see the banner (optional), close it, then run
-`python3 fpga/uart_loader.py --elf $D/uart_loader_hello.elf` with the default `--port /dev/ttyUSB4`.
+`bazelisk run //fpga:uart_loader_hello_run` (default `--port /dev/ttyUSB4`), or by hand
+`python3 fpga/uart_loader.py --elf $D/uart_loader_hello.elf`.
 After the program halts, press CPU_RESET before loading again.
