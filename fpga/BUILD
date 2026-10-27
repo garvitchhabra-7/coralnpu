@@ -20,7 +20,7 @@ load("@lowrisc_opentitan_gh//rules:fusesoc.bzl", "fusesoc_build")
 load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("//rules:coralnpu_v2.bzl", "collect_coralnpu_elfs", "coralnpu_v2_binary")
 load("//rules:coralnpu_v2_sim_test.bzl", "coralnpu_v2_sim_test")
-load("//rules:utils.bzl", "cc_embed_data", "template_rule")
+load("//rules:utils.bzl", "cc_embed_data", "generate_cc_arrays", "template_rule")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -1131,15 +1131,20 @@ py_binary(
     deps = [":uart_loader_lib"],
 )
 
-# MobileNet v1 0.25 224 int8, loaded with uart_loader.py; the image comes from
-# DDR (see sw/mobilenet_vcu118.cc and mobilenet_prep.py).
-_MOBILENET_VCU118_DEPS = [
+# MobileNet int8, loaded with uart_loader.py; the images come from DDR (see
+# sw/mobilenet_vcu118.cc and mobilenet_prep.py). Two models from one source:
+# v1 0.25 (mobilenet_vcu118*) and v2 1.0 (mobilenet_v2_vcu118*, -DMODEL_MOBILENET_V2).
+_MOBILENET_VCU118_COMMON_DEPS = [
     ":clk",
     ":gpio",
     ":uart",
-    "//demos/npu_image_classification:mobilenet_v1_0_25_224_int8_lib",
     "@tflite_micro//tensorflow/lite/micro:micro_framework",
+    "@tflite_micro//tensorflow/lite/micro:micro_profiler_interface",
     "@tflite_micro//tensorflow/lite/micro:op_resolvers",
+]
+
+_MOBILENET_VCU118_DEPS = _MOBILENET_VCU118_COMMON_DEPS + [
+    "//demos/npu_image_classification:mobilenet_v1_0_25_224_int8_lib",
 ]
 
 coralnpu_v2_binary(
@@ -1164,6 +1169,63 @@ coralnpu_v2_binary(
     deps = _MOBILENET_VCU118_DEPS,
 )
 
+# MobileNet v2 1.0 224 int8 (Arm ML-Zoo, http_file in MODULE.bazel). 4 MB, so
+# the array goes to DDR (.ddr_data at 0x80000000), which the loader sends as
+# an ELF segment like any other.
+generate_cc_arrays(
+    name = "mobilenet_v2_1_0_224_int8_cc",
+    src = "@mobilenet_v2_int8_model//file",
+    out = "mobilenet_v2_1_0_224_int8.cc",
+    section = "ddr_data",
+)
+
+generate_cc_arrays(
+    name = "mobilenet_v2_1_0_224_int8_h",
+    src = "@mobilenet_v2_int8_model//file",
+    out = "mobilenet_v2_1_0_224_int8.h",
+    section = "ddr_data",
+)
+
+cc_library(
+    name = "mobilenet_v2_1_0_224_int8_lib",
+    srcs = [":mobilenet_v2_1_0_224_int8_cc"],
+    hdrs = [":mobilenet_v2_1_0_224_int8_h"],
+)
+
+_MOBILENET_V2_VCU118_DEPS = _MOBILENET_VCU118_COMMON_DEPS + [
+    ":mobilenet_v2_1_0_224_int8_lib",
+]
+
+# RVV depthwise, reference conv (see the top of sw/mobilenet_vcu118.cc).
+# No .vmem: the model at 0x80000000 makes the flat .bin 2 GB, too big for
+# srec_cat, and the loader only needs the .elf. Build the .elf target; the
+# plain target still writes that 2 GB .bin.
+coralnpu_v2_binary(
+    name = "mobilenet_v2_vcu118",
+    srcs = ["sw/mobilenet_vcu118.cc"],
+    copts = ["-DMODEL_MOBILENET_V2"],
+    dtcm_size_kbytes = 1024,
+    enable_vmem = False,
+    itcm_size_kbytes = 1024,
+    deps = _MOBILENET_V2_VCU118_DEPS + [
+        "//sw/opt:rvv_opt",
+        "//sw/opt/litert-micro:depthwise_conv",
+    ],
+)
+
+coralnpu_v2_binary(
+    name = "mobilenet_v2_vcu118_scalar",
+    srcs = ["sw/mobilenet_vcu118.cc"],
+    copts = [
+        "-DMODEL_MOBILENET_V2",
+        "-DSCALAR_ONLY",
+    ],
+    dtcm_size_kbytes = 1024,
+    enable_vmem = False,
+    itcm_size_kbytes = 1024,
+    deps = _MOBILENET_V2_VCU118_DEPS,
+)
+
 # Host side of the MobileNet run. mobilenet_lib needs Pillow/numpy only for
 # preprocess_image(), so decode also works with a plain python3.
 py_library(
@@ -1174,17 +1236,19 @@ py_library(
 
 _IMAGENET_LABELS = "//demos/npu_image_classification:models/imagenet_labels.txt"
 
-# bazel run //fpga:mobilenet_run[_scalar] -- IMAGES...: builds the ELF, loads
-# it and the images through the ROM UART loader, decodes the results.
+# bazel run //fpga:mobilenet[_v2]_run[_scalar] -- IMAGES...: builds the ELF,
+# loads it and the images through the ROM UART loader, decodes the results.
+# Per-image wait: v1 ~25 s; v2 measured 301 s (RVV depthwise, 2026-10-27), x1.5.
 [py_binary(
-    name = "mobilenet_run" + suffix,
+    name = "mobilenet%s_run%s" % (model, suffix),
     srcs = ["mobilenet_run.py"],
     args = [
-        "--bundled-elf=$(rlocationpath :mobilenet_vcu118%s.elf)" % suffix,
+        "--bundled-elf=$(rlocationpath :mobilenet%s_vcu118%s.elf)" % (model, suffix),
         "--bundled-labels=$(rlocationpath %s)" % _IMAGENET_LABELS,
+        "--seconds-per-image=%d" % seconds_per_image,
     ],
     data = [
-        ":mobilenet_vcu118%s.elf" % suffix,
+        ":mobilenet%s_vcu118%s.elf" % (model, suffix),
         _IMAGENET_LABELS,
     ],
     main = "mobilenet_run.py",
@@ -1194,7 +1258,10 @@ _IMAGENET_LABELS = "//demos/npu_image_classification:models/imagenet_labels.txt"
         requirement("numpy"),
         requirement("Pillow"),
     ],
-) for suffix in [
+) for model, seconds_per_image in [
+    ("", 30),
+    ("_v2", 450),
+] for suffix in [
     "",
     "_scalar",
 ]]

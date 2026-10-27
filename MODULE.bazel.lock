@@ -234,7 +234,7 @@
   "moduleExtensions": {
     "//rules:extensions.bzl%coralnpu_deps_ext": {
       "general": {
-        "bzlTransitiveDigest": "ObmvyYbZKCeXwbrHAFf7LUVWUJ9VW4oCK9/QO5eyIWQ=",
+        "bzlTransitiveDigest": "kQdZCzCFR5z6Zo+RIRhUM9TXkxrokC3Nc0oJDCLxZ/8=",
         "usagesDigest": "1CqV4EO7uDyVS9gQSAvjLugLlCTYAZrVJ16YUY5hgpI=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools",

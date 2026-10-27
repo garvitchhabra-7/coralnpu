@@ -11,6 +11,12 @@ console, then decodes each image's result and prints a summary.
   bazel run //fpga:mobilenet_run -- path/to/cat.jpg [--log run.log]
   bazel run //fpga:mobilenet_run -- fpga/mobilenet_images/jpg   # a directory
   bazel run //fpga:mobilenet_run_scalar -- owl.jpg   # reference kernels
+  bazel run //fpga:mobilenet_run -- owl.jpg --tag rvv --json rvv.json
+  bazel run //fpga:mobilenet_v2_run -- owl.jpg   # MobileNet v2 1.0 224
+
+The decoded output ends with a benchmark (cycles and instructions per
+inference, inferences/s, cycles per operator type); --json saves it for
+`mobilenet_prep.py compare`.
 
 Bazel builds the ELF before running and bundles it with the labels; --elf
 runs another build instead (e.g. an archived one).
@@ -51,6 +57,19 @@ def run_on_board(loader, elf, blobs, seconds):
     return console.decode("ascii", "replace"), error
 
 
+def save_json(args, text, elf, names, crcs):
+    bench = mn.benchmark(text)
+    if bench is None:
+        print("no invoke cycles in the log, %s not written" % args.json)
+        return
+    program = mn.program_info(elf)
+    mn.write_json(
+        mn.user_path(args.json), bench, args.tag or program["name"], program,
+        names, crcs
+    )
+    print("benchmark saved to %s" % args.json)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -68,19 +87,44 @@ def main():
     # Set by the BUILD target: $(rlocationpath) of the ELF and the labels.
     parser.add_argument("--bundled-elf", help=argparse.SUPPRESS)
     parser.add_argument("--bundled-labels", help=argparse.SUPPRESS)
-    parser.add_argument("--port", default="/dev/ttyUSB4")
+    parser.add_argument(
+        "--port",
+        default=ul.default_port(),
+        help="default: the VCU118 CP2105 interface 1 (now %(default)s)"
+    )
     parser.add_argument(
         "--monitor",
         type=float,
         help="seconds to wait for MOBILENET DONE after GO "
-        "(default 120 + 30 per image)"
+        "(default 120 + --seconds-per-image per image)"
     )
+    parser.add_argument(
+        "--seconds-per-image",
+        type=float,
+        default=30.0,
+        help="per-image part of the default --monitor (default 30; the v2 "
+        "targets set their own)"
+    )
+
     parser.add_argument("--log", help="also save the console output here")
     parser.add_argument(
         "--labels", help="default: the bundled ImageNet labels"
     )
     parser.add_argument(
         "--reference", help="last_output.npy from classify.py, or raw int8"
+    )
+    parser.add_argument(
+        "--json", help="save the benchmark here, for mobilenet_prep compare"
+    )
+    parser.add_argument(
+        "--tag",
+        help="name of this run in the JSON and in compare, e.g. the core "
+        "version or bitstream (default: the program's name)"
+    )
+    parser.add_argument(
+        "--layers",
+        action="store_true",
+        help="also print the cycles of every layer"
     )
     args = parser.parse_args()
 
@@ -100,7 +144,7 @@ def main():
     if len(images) > mn.MAX_IMAGES:
         sys.exit("at most %d images per run" % mn.MAX_IMAGES)
     names = [mn.image_name(i) for i in images]
-    seconds = args.monitor or 120.0 + 30.0 * len(images)
+    seconds = args.monitor or 120.0 + args.seconds_per_image * len(images)
 
     print("program: %s" % ul.describe_program(elf), flush=True)
     blobs = [mn.read_input(i) for i in images]
@@ -108,7 +152,10 @@ def main():
     for n, name in enumerate(names):
         print("image %d: %-16s input crc32 0x%08X" % (n, name, expected[n]))
 
-    port = ul.Port(args.port, ul.DEFAULT_BAUD)
+    try:
+        port = ul.Port(args.port, ul.DEFAULT_BAUD)
+    except ul.LoaderError as e:
+        sys.exit("error: %s" % e)
     try:
         loader = ul.Loader(port, verbose=False, time_scale=1.0)
         text, error = run_on_board(loader, elf, blobs, seconds)
@@ -121,7 +168,9 @@ def main():
         with open(mn.user_path(args.log), "w", encoding="ascii") as f:
             f.write(text)
     print("\n" + "=" * 60)
-    ok = mn.decode(text, labels, reference, names, expected)
+    ok = mn.decode(text, labels, reference, names, expected, args.layers)
+    if args.json:
+        save_json(args, text, elf, names, expected)
     if error:
         sys.exit("run failed: %s" % error)
     if not ok:
