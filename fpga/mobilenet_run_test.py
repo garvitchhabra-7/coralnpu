@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests mobilenet_run's board sequence against a recording fake loader."""
 
+import argparse
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -19,6 +21,8 @@ from loader_fakes import RecordingLoader, make_elf  # pylint: disable=wrong-impo
 
 with open(os.path.join(HERE, "testdata", "mobilenet_batch2.log"), "rb") as log:
     BATCH_LOG = log.read()
+with open(os.path.join(HERE, "testdata", "mobilenet_bench2.log"), "rb") as log:
+    BENCH_LOG = log.read().decode("ascii")
 
 CODE = b"\x13\x00\x00\x00" * 4  # nops
 DATA = b"dtcm data"
@@ -82,6 +86,45 @@ class RunOnBoardTest(unittest.TestCase):
         with self.assertRaises(ul.LoaderError):
             self.run_with(loader)
         self.assertEqual(loader.calls, [])
+
+
+class SaveJsonTest(unittest.TestCase):
+
+    def test_writes_benchmark(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "run.json")
+            args = argparse.Namespace(json=path, tag=None)
+            with contextlib.redirect_stdout(io.StringIO()):
+                mobilenet_run.save_json(
+                    args, BENCH_LOG, write_elf(d), ["bird", "cat"],
+                    [0xF6FBA3F0, 0x117BCF40]
+                )
+            with open(path, encoding="utf-8") as f:
+                record = json.load(f)
+        self.assertEqual(record["tag"], "prog.elf")  # Default: the program.
+        self.assertEqual(record["program"]["name"], "prog.elf")
+        self.assertEqual(len(record["program"]["sha256"]), 64)
+        self.assertEqual(record["images"][0]["input_crc32"], "0xF6FBA3F0")
+        self.assertEqual(
+            record["benchmark"]["cycles_per_inference"]["min"], 859373201
+        )
+
+    def test_no_cycles_no_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "run.json")
+            args = argparse.Namespace(json=path, tag="x")
+            with contextlib.redirect_stdout(io.StringIO()):
+                mobilenet_run.save_json(
+                    args, "MOBILENET FAIL: Invoke", write_elf(d), [], []
+                )
+            self.assertFalse(os.path.exists(path))
+
+
+def write_elf(d):
+    path = os.path.join(d, "prog.elf")
+    with open(path, "wb") as f:
+        f.write(make_elf(ENTRY, [(0x0, CODE)]))
+    return path
 
 
 if __name__ == "__main__":
