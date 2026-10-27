@@ -187,8 +187,8 @@ error flags.
 For BAUD, the loader replies at the old rate and then switches, so the host knows the command
 arrived before it changes its own rate. If no valid frame arrives for **3 s** after a change, the
 main loop drops back to 115200. A host that dies mid-session therefore can't leave the loader stuck
-at an unknown rate. In practice everything runs at 115200 (user preference, 2026-10-07); higher
-rates are untested on the board.
+at an unknown rate. Everything runs at 115200: 921600 was tried on the board on 2026-10-27 and does
+not work (`vcu118_uart_loader.md`).
 
 ## Other details worth knowing
 
