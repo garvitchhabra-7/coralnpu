@@ -46,13 +46,17 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
-    parser.add_argument("--port", default="/dev/ttyUSB4")
+    parser.add_argument(
+        "--port",
+        default=ul.default_port(),
+        help="default: the VCU118 CP2105 interface 1 (now %(default)s)"
+    )
     parser.add_argument(
         "--baud",
         type=int,
         default=ul.DEFAULT_BAUD,
         help="rate for the transfer (default 115200, which needs no switch; "
-        "higher rates are untested on the board)"
+        "921600 does not work on the VCU118)"
     )
     parser.add_argument("--elf", help="program to load (PT_LOAD segments)")
     # Set by BUILD targets that bundle a program: its $(rlocationpath).
@@ -115,7 +119,11 @@ def main():
         print("error: %s" % e, file=sys.stderr)
         return 1
 
-    port = ul.Port(args.port, ul.DEFAULT_BAUD)
+    try:
+        port = ul.Port(args.port, ul.DEFAULT_BAUD)
+    except ul.LoaderError as e:
+        print("error: %s" % e, file=sys.stderr)
+        return 1
     try:
         loader = ul.Loader(port, args.verbose, args.time_scale)
         ul.load(loader, loads, args.baud)

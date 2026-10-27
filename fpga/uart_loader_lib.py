@@ -22,6 +22,7 @@ Protocol (all integers little-endian):
                                   115200 and jumps (entry must be in ITCM).
 """
 
+import glob
 import os
 import select
 import struct
@@ -68,11 +69,40 @@ class LoaderError(Exception):
     pass
 
 
+# The board's UART is interface 1 of the VCU118's CP2105. Its ttyUSB number
+# changes when the devices are re-created (it was ttyUSB4 until 2026-10-13);
+# the by-id name doesn't.
+BOARD_PORT_GLOB = "/dev/serial/by-id/usb-Silicon_Labs_CP2105_*-if01-port0"
+BOARD_PORT_FALLBACK = "/dev/ttyUSB2"
+
+
+def default_port():
+    """The board's UART: its stable by-id name if present, else ttyUSB2."""
+    found = sorted(glob.glob(BOARD_PORT_GLOB))
+    return found[0] if found else BOARD_PORT_FALLBACK
+
+
+def serial_ports():
+    """USB serial ports, with their stable /dev/serial/by-id names."""
+    ports = []
+    for link in sorted(glob.glob("/dev/serial/by-id/*")):
+        ports.append(
+            "%s (%s)" % (os.path.realpath(link), os.path.basename(link))
+        )
+    return ports or sorted(glob.glob("/dev/ttyUSB*"))
+
+
 class Port:
     """Raw serial port on top of termios (no pyserial on the host)."""
 
     def __init__(self, path, baud):
-        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY)
+        try:
+            self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY)
+        except OSError as e:
+            raise LoaderError(
+                "can't open %s: %s. Serial ports here: %s" %
+                (path, e.strerror, ", ".join(serial_ports()) or "none")
+            ) from e
         self.set_baud(baud)
 
     def set_baud(self, baud):

@@ -68,6 +68,21 @@ class DescribeProgramTest(unittest.TestCase):
                 )
 
 
+class PortTest(unittest.TestCase):
+
+    def test_default_port(self):
+        port = ul.default_port()
+        self.assertTrue(
+            port == ul.BOARD_PORT_FALLBACK or "-if01-port0" in port, port
+        )
+
+    def test_missing_port_is_a_loader_error(self):
+        with self.assertRaisesRegex(ul.LoaderError,
+                                    "can't open /nonexistent/tty: .*"
+                                    "Serial ports here: "):
+            ul.Port("/nonexistent/tty", ul.DEFAULT_BAUD)
+
+
 class ElfTest(unittest.TestCase):
 
     def test_segments(self):
