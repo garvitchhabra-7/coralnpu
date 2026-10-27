@@ -250,3 +250,15 @@ http_file(
     sha256 = "ea9a0e3943bbd0acaeb472a6e66e777d13cf76646f9e42e84cafa931cc8a5bf7",
     urls = [_CORAL_TEST_DATA + "owl.jpg"],
 )
+
+# MobileNet v2 1.0 224 int8 from Arm's ML-Zoo (Apache-2.0), for the VCU118
+# (notes2/model_porting/mobilenet_v2_vcu118.md). Stored with Git LFS, so the
+# URL goes through github.com/.../raw/, not raw.githubusercontent.com. No dots
+# in downloaded_file_path: generate_cc_arrays names the array after the text
+# between the last two dots.
+http_file(
+    name = "mobilenet_v2_int8_model",
+    downloaded_file_path = "mobilenet_v2_1_0_224_int8.tflite",
+    sha256 = "bd8d56b80557a5fca7acf14f61e5339285c02810f7d7afa714b9763fc4b86e95",
+    urls = ["https://github.com/ARM-software/ML-zoo/raw/e0aa361b03c738047b9147d1a50e3f2dcb13dbcb/models/image_classification/mobilenet_v2_1.0_224/tflite_int8/mobilenet_v2_1.0_224_INT8.tflite"],
+)

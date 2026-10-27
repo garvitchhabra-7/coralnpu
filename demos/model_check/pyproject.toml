@@ -1,0 +1,13 @@
+[project]
+name = "coralnpu-model-check"
+version = "0.1.0"
+description = "Run candidate .tflite classifiers on the host before porting them to the board"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "ai-edge-litert",
+    "numpy",
+    "Pillow",
+]
+
+[tool.uv]
+package = false

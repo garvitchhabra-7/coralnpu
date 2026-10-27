@@ -40,6 +40,7 @@ vivado*.jou
 vivado*.log
 vivado_pid*.str
 hs_err_pid*.log
+*.log
 
 # VCU118 MobileNet images: fetched (bazel run //fpga:fetch_mobilenet_images) or generated.
 fpga/mobilenet_images/jpg/
