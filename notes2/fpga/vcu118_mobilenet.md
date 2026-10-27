@@ -19,6 +19,7 @@ Working rules as in `vcu118_uart_ila_debug.md`: the user runs Bazel, Vivado and 
 | Inference time | **24.55 s per image** measured on the board (≈ 860 M cycles at 35 MHz), about 1.9× npusim's ~446 M cycles. See "Board results" |
 | Host tools | Bazel targets (`//fpga:mobilenet_run`, `:mobilenet_prep`, `:fetch_mobilenet_images`), hermetic Python 3.11.6 with pinned Pillow 12.1.0 / numpy 2.3.4; `py_test`s for decode, batch layout, the runner and the sample inputs. How it was done: `vcu118_mobilenet_packaging_plan.md` |
 | Time per run | ~70 s to load the ELF once, then per image ~14 s to load at 115200 baud (estimated) and 24.5 s of inference (measured). All 12 images: about 70 s + 12 × 39 s ≈ 9 min |
+| MobileNet v2 (2026-10-27) | **Works**: `//fpga:mobilenet_v2_run` (model in DDR), parrot → macaw (109). 301 s per image, ~6 min to load. See "MobileNet v2 board results" |
 
 ## The flow
 
@@ -31,7 +32,7 @@ Working rules as in `vcu118_uart_ila_debug.md`: the user runs Bazel, Vivado and 
    ▼                               uint8 − 128 → int8 HWC
  N × 150528 bytes, in memory
    │  batch = 16-byte header + images back to back
-   │  uart_loader_lib.Loader ── UART1 /dev/ttyUSB4, 115200 ──▶ ROM loader
+   │  uart_loader_lib.Loader ── UART1 /dev/ttyUSB2, 115200 ──▶ ROM loader
    │    ELF PT_LOAD segments                                 → ITCM (code + model, by DMA)
    │                                                         → DTCM (.data)
    │    batch @ 0xBFFFFFF0                                   → DDR (after calibration)
@@ -71,7 +72,9 @@ separate loader process and no temporary files.
 ## Running it
 
 Once per session: program the FPGA (`fpga/program_vcu118.tcl`) and close any `screen` on
-`/dev/ttyUSB4` (only one program can hold it).
+the board's UART (only one program can hold it). That's CP2105 interface 1:
+`/dev/serial/by-id/*CP2105*-if01-port0`, currently `/dev/ttyUSB2` (it was `ttyUSB4` until 2026-10-13; the number changes when the
+USB devices are re-created, the by-id name doesn't).
 
 All commands run inside the FHS shell; `bazel run` rebuilds the ELF if needed.
 
@@ -98,10 +101,13 @@ the ROM loader back.
 | Option | Default | What |
 |---|---|---|
 | `--elf` | the ELF the target bundles | another program to load, e.g. an archived build |
-| `--port` | `/dev/ttyUSB4` | UART1 of the board |
+| `--port` | the CP2105 `-if01-port0` by-id link, else `/dev/ttyUSB2` | UART1 of the board. If the port can't be opened, the error lists the serial ports found |
 | `--monitor` | 120 + 30 per image | seconds to wait for `MOBILENET DONE` after GO |
 | `--log` | none | also save the console output |
 | `--reference` | none | compare all 1000 scores (see Checking results); one image only |
+| `--json` | none | save the benchmark (see Benchmarking) for `mobilenet_prep.py compare` |
+| `--tag` | the ELF's name | name of the run in the JSON and in `compare`, e.g. the core version or bitstream |
+| `--layers` | off | also print the cycles of every layer, not only per operator type |
 
 A directory expands to its `.bin` files if it has any, otherwise to all its files (except
 dotfiles and `README.md`), sorted by name. The batch header gets however many there are, up to
@@ -113,7 +119,7 @@ The steps can also run separately, for one image:
 bazelisk run //fpga:mobilenet_prep -- prep photo.jpg -o photo.bin
 bazelisk run //fpga:uart_loader -- --elf <mobilenet_vcu118.elf> \
   --data photo.bin@0xC0000000 --expect "MOBILENET DONE" --monitor 300 | tee run.log
-python3 fpga/mobilenet_prep.py decode run.log [--reference ref.npy]   # plain python3 is enough
+python3.11 fpga/mobilenet_prep.py decode run.log [--reference ref.npy]   # no Bazel needed
 ```
 
 Without a batch header the program runs one image from `0xC0000000`, so a plain `--data` still
@@ -181,17 +187,23 @@ MOBILENET VCU118 (RVV kernels)          or "(scalar reference kernels)"
 main clk MHz: 35
 waiting for DDR calibration ... done
 arena used bytes: 1139692
+allocate cycles: N                      mcycle around AllocateTensors()
+vlenb: 16                               RVV build only
 images: N                               1 without a batch header
 IMAGE 0 OF N                            ┐
 input crc32: 0x........                 │ CRC32 (zlib) of the input tensor after the copy
+copy cycles: N                          │ the DDR → input tensor copy (150528 bytes)
 invoking ...                            │
 invoke cycles: N                        │ 64-bit mcycle around Invoke()
 invoke ms: N                            │
+invoke instret: N                       │ 64-bit minstret around Invoke()
+LAYER <i> <OP> <cycles> <instret>       │ one per operator, from a TFLM profiler (not in --config=opt builds)
 top5 (index score; label is labels[index + 1]):
   TOP <index> <int8 score>              │ ×5, highest first, ties to the lower index
 OUT 0000 <64 hex digits>                │ all 1000 int8 scores, 32 per line
 ...                                     │
 output crc32: 0x........                ┘ repeated for each image
+total invoke cycles: N
 total invoke ms: N
 MOBILENET DONE
 ```
@@ -211,6 +223,55 @@ than one image a summary table (top-1, score, ms, check). It checks:
 
 Any failed check prints a `WARNING` and makes the command exit with status 1. `decode` also reads
 logs from before batches (no `IMAGE` lines).
+
+## Benchmarking
+
+Added 2026-10-27 so the MobileNet run can compare core versions (RVV vs scalar kernels, a new
+bitstream, another clock). Not run on the board yet; the figures below are what to look at, not
+results.
+
+Every run's decoded output ends with a benchmark block (from `mobilenet_lib.benchmark()`):
+
+| Figure | From | Meaning |
+|---|---|---|
+| cycles/inference | `invoke cycles` (mean, min, max over the images) | **The main number.** Doesn't depend on the clock, so it compares core designs directly |
+| ms/inference, inferences/s | cycles and `main clk MHz`, as floats on the host | At the clock the run used (35 MHz now). Compares whole systems, clock included |
+| instret/inference, IPC | `invoke instret` | Instructions retired. The same program on two cores retires the same instructions, so a change in cycles shows up as a change in IPC. Different kernels (RVV vs scalar) change instret too |
+| input copy | `copy cycles` | Cycles to copy one image from DDR into the arena (SRAM): a rough DDR read bandwidth in bytes/cycle |
+| AllocateTensors | `allocate cycles` | One-off setup, not part of the inference |
+| per operator type | `LAYER` lines | Cycles, % of the inference and IPC summed per op (CONV_2D, DEPTHWISE_CONV_2D, …). `--layers` prints every layer |
+| profiler overhead | invoke cycles − sum of the layers | The profiler's own CSR reads plus the interpreter's work between ops. Should be a few thousand cycles |
+
+Notes:
+- The counters are `mcycle` and `minstret` (64-bit), the only ones the core has (`Csr.scala`; no
+  `mhpmcounter`s). Stall or cache-miss counts would need RTL changes.
+- The per-layer figures come from a `tflite::MicroProfilerInterface` passed to the interpreter.
+  TFLM only calls it in builds without `TF_LITE_STRIP_ERROR_STRINGS`, so a `--config=opt` build
+  prints no `LAYER` lines and the breakdown is left out.
+- Everything is printed after the measured region, so UART time never counts.
+- Run to run, the invoke cycles of one image barely change (bird and cat differ by 0.002 % in
+  "Board results"), so **one image is enough** for a benchmark. Use the same image when comparing.
+- Logs from before this change still decode: the block then shows cycles, ms and inferences/s only.
+
+Comparing core versions:
+
+```bash
+# one run per core version / program, each with a tag
+bazelisk run //fpga:mobilenet_run -- fpga/mobilenet_images/jpg/owl.jpg \
+  --tag rvv-2026-10-07 --json rvv.json --log rvv.log
+bazelisk run //fpga:mobilenet_run_scalar -- fpga/mobilenet_images/jpg/owl.jpg \
+  --tag scalar --json scalar.json
+# side by side; the first file is the baseline
+python3 fpga/mobilenet_prep.py compare rvv.json scalar.json
+# a saved log can be turned into a JSON later
+python3 fpga/mobilenet_prep.py decode rvv.log --tag rvv --json rvv.json --layers
+```
+
+`compare` prints each run's figures, then the speed-up against the first one (cycles, wall clock
+and each op type; > 1 is faster). It notes when the runs used different images or different ELFs
+(sha256). A different ELF is expected for RVV vs scalar but not when only the bitstream changed.
+The JSON keeps the tag, the date, the ELF's name, build time and sha256, the images and their
+input CRCs, and the benchmark. The bitstream isn't readable from the board, so put it in `--tag`.
 
 ## Program details
 
@@ -290,6 +351,51 @@ which holds all activations, is in SRAM behind the crossbar, not in a TCM. Ideas
 with `mcycle` per layer, keep small activations in DTCM, or check how much of the time is conv kernels
 falling back to reference code ("Fallback kernel" in `model-preparation.md`).
 
+## MobileNet v2 board results (2026-10-27)
+
+First run of MobileNet v2 1.0 224 int8 (Arm ML-Zoo, 4.02 MB, in DDR). Plan and design:
+`notes2/model_porting/mobilenet_v2_vcu118.md`. Same bitstream; the RVV build (`//fpga:mobilenet_v2_run`:
+RVV depthwise, reference conv), one image, user's run. Log: `fpga/testdata/mobilenet_v2_parrot.log`.
+
+| | |
+|---|---|
+| Result | parrot → **macaw, score 109** (≈ 93 %); then lorikeet and bee eater at −127. Host check (XNNPACK) said macaw 91 % |
+| Input CRC | `0xD47D6F74`, board = host (Bazel's pinned Pillow) |
+| Output CRC | `0x2DD47C90` (RVV depthwise build) |
+| Arena | `arena used bytes` = **2,939,820** (2.80 MB) of 3.5 MB reserved; the estimate was ~2.8 MB |
+| Inference | **301.0 s** per image = 10.54 G cycles at 35 MHz; 3.04 G instructions, IPC 0.29 |
+| AllocateTensors | 33.2 M cycles (~1 s) |
+| Load | ~6 min (4.02 MB model + 158 KB code at 11.1 KB/s), every run |
+| DDR read rate | `copy cycles` = 223,971 for 150,528 bytes: **0.672 bytes/cycle ≈ 23.5 MB/s** (RVV `Memcpy`, DDR → SRAM) |
+
+**Where the time goes:**
+
+| Op | n | Cycles | % | MACs | Cycles/MAC |
+|---|---|---|---|---|---|
+| CONV_2D 1×1 | 34 | 9.76 G | 92.6 | 267.9 M | **36.4** |
+| CONV_2D 3×3 (layer 0) | 1 | 672 M | 6.4 | 10.8 M | 62.0 |
+| CONV_2D classifier 1280 → 1001 | 1 | 41.5 M | 0.4 | 1.28 M | 32.4 |
+| DEPTHWISE_CONV_2D (RVV) | 17 | 27.9 M | 0.26 | 20.7 M | **1.35** |
+| ADD, AVERAGE_POOL_2D, SOFTMAX, RESHAPE | 13 | 38.4 M | 0.4 | | |
+
+MACs are from the standard v2 architecture; they line up one-to-one with the `LAYER` lines.
+
+**Weights in DDR cost ~15 cycles per MAC.** The reference conv reads one weight byte per MAC. With
+large Cin (where per-pixel overhead stops mattering) v2's 1×1 layers settle at **32.5–33 cycles/MAC**,
+v1's at **17–18** with weights in ITCM (`notes2/kernels/conv1x1_rvv_plan.md`). The classifiers agree:
+v1 18, v2 32.4. Small Cin adds per-pixel overhead in both (v2 16 → 96 at 112×112: 50 cycles/MAC).
+So DDR weights make the reference conv **~1.9× slower** than v1's path; the rest of the 35× over v1
+is v2's 7× more MACs and the conv being 99.4 % of the time.
+
+What this means for speed-ups:
+- The **1×1 RVV conv** (`notes2/kernels/conv1x1_rvv_plan.md`) is the whole game: depthwise is already
+  1.35 cycles/MAC and 0.26 % of the time.
+- That kernel should copy each layer's filter out of DDR into DTCM or SRAM once per layer (its Prepare
+  repack can do it). The weights are reused for every output pixel, so the copy is cheap, and the
+  per-MAC DDR penalty goes away. Every v2 filter but the classifier (1.28 MB) fits in the 1 MB DTCM heap;
+  the largest others are 320 × 1280 (410 KB) and 960 × 320 (307 KB).
+- Not yet run: the scalar build (output CRC must match `0x2DD47C90`) and the full image set.
+
 ## Tests
 
 ```bash
@@ -300,11 +406,13 @@ bazelisk test //fpga:uart_loader_lib_test //fpga:mobilenet_lib_test \
 | Target | Checks |
 |---|---|
 | `:uart_loader_lib_test` | Memory regions, ELF parsing, `load()` order, console capture (`expect` split across reads, nothing dropped), paths under `bazel run`, the `program:` line |
-| `:mobilenet_lib_test` | `decode` on a 2-image board log and on broken copies of it (cut off, image not run, wrong input CRC, garbled scores, `MOBILENET FAIL`), an old single-image log; batch layout; directory expansion |
-| `:mobilenet_run_test` | The runner against a recording fake loader: ELF segments, then the batch at `0xBFFFFFF0`, then GO; no `MOBILENET DONE`; loader errors; a bad address is refused before anything is sent |
+| `:mobilenet_lib_test` | `decode` on a 2-image board log and on broken copies of it (cut off, image not run, wrong input CRC, garbled scores, `MOBILENET FAIL`), an old single-image log; batch layout; directory expansion; benchmark figures (with and without the new lines, no `LAYER` lines), the JSON and `compare` |
+| `:mobilenet_run_test` | The runner against a recording fake loader: ELF segments, then the batch at `0xBFFFFFF0`, then GO; no `MOBILENET DONE`; loader errors; a bad address is refused before anything is sent; `--json` |
 | `:mobilenet_samples_test` | The 7 samples' input CRC32s (pinned Pillow) against the README. Needs the downloads (network or Bazel's cache) |
 
-The logs in `fpga/testdata/` are cut from the 2026-10-09 board runs. None of the tests needs the
+The logs in `fpga/testdata/` are cut from the 2026-10-09 board runs, except `mobilenet_bench2.log`:
+that is `mobilenet_batch2.log` with the benchmark lines added by hand (layer figures made up). Replace it
+with a real log once the new program has run on the board. None of the tests needs the
 board, the RISC-V build or a serial port.
 
 ## Checking results
@@ -327,11 +435,18 @@ board, the RISC-V build or a serial port.
 
 ## Open items
 
-- **Accuracy:** re-convert the int8 model with correct calibration (see "Board results"). Then
+- **Accuracy:** re-convert the int8 model with correct calibration (see "Board results"). Plan:
+  `vcu118_mobilenet_accuracy_plan.md`. Then
   update the "expected class" column in `fpga/mobilenet_images/README.md` with measured results.
-- **Speed:** find where the extra ~410 M cycles over npusim go (see "Board results").
+- **Speed:** find where the extra ~410 M cycles over npusim go (see "Board results"). The per-layer
+  benchmark (see Benchmarking) is the first step.
+- **First benchmark run:** run the new program on the board (RVV and scalar, one image), record the
+  breakdown here and replace the hand-made `fpga/testdata/mobilenet_bench2.log` with the real log.
 - **Exact-match check:** one image against npusim with `--reference`, and one image with the scalar
   build. Not done yet.
+- **MobileNet v2:** scalar build run (output CRC must equal the RVV build's `0x2DD47C90` for parrot),
+  the full image set, and the host `--ref` reference (`demos/model_check`). The output CRC `0x24B801FE` in
+  `notes2/kernels/conv1x1_rvv_plan.md` is v1's, not v2's.
 - **Faster batches:** each image still costs ~14 s of UART time for 24.5 s of inference. Loading
   `.jpg` files and decoding on the core would cut the transfer ~10× but needs a JPEG decoder on the
   board; not planned.
@@ -339,5 +454,6 @@ board, the RISC-V build or a serial port.
   of margin. The places that must change together are listed in `vcu118_image_test_plan.md`,
   Step 3.1. Not decided yet.
 - **Arena reservation:** the program reserves 2 MB; ~1.25 MB would be enough. Not changed yet.
-- **Faster loading:** `--baud 921600` exists in the loader but is untested on the board; the user
-  prefers 115200 for now.
+- **Faster loading:** not by baud rate. `--baud 921600` was tried on the board on 2026-10-27 and
+  doesn't work, so the UART is limited to 115200 (~11.1 KB/s). Load time can only shrink by
+  sending less. Skipping DDR segments already loaded was rejected (2026-10-27).

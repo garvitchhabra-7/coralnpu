@@ -18,6 +18,7 @@ A walk through the board-side code: `vcu118_rom_uart_loader_code.md`.
 | Verilator ROM sim with the host script on the uartdpi pty | **passed** 2026-10-07: PING, ITCM write by DMA + read-back CRC `0x88f33ee2`, DTCM write + CRC `0x72072871`, GO, `uart_loader_hello PASS`. Sim start 14:35:51 to PASS 15:10:49 (~35 min) |
 | Bitstream `fpga/bitstreams/vcu118_highmem_rom_2026-10-07_183310/` (loader ROM + group A XDC) | built; ROM `.vmem` md5 `095f8a69…` = sim-tested loader |
 | Board, 2026-10-09 | **passed**: (1) `uart_loader_hello` load + CRCs + `PASS` at 35 MHz; (2) 256 KB random data → DDR `0x80100000`, read-back CRC ok, 23.1 s (11.1 KB/s); (3) CPU_RESET → reload → `PASS` again |
+| Board, 2026-10-27 | `uart_loader_hello_run -- --baud 921600`: **does not work**. Loads stay at 115200 |
 
 ## Files
 
@@ -46,10 +47,11 @@ A walk through the board-side code: `vcu118_rom_uart_loader_code.md`.
   loaded, so they don't collide with it. The loader and the host script both refuse writes there.
 - **DDR writes are refused until calibration is done** (`gpio_i[0]`). PING reports the calibration
   state.
-- **Transfers run at 115200 baud** (user decision, 2026-10-07: known to work). That is about
-  11 KB/s, so a 300 KB model takes about 30 s. The loader still has a BAUD command, and
-  `--baud 921600` would try it, but it's untested; the loader falls back to 115200 after 3 s
-  without a valid frame.
+- **Transfers run at 115200 baud, and that is the limit.** That is about 11 KB/s, so a 300 KB
+  model takes about 30 s and 4 MB about 6 minutes. `--baud 921600` was tried on the board on
+  2026-10-27 with `uart_loader_hello_run` and **does not work**, so treat 115200 as fixed. The BAUD
+  command and `--baud` are still in the code; the loader falls back to 115200 after 3 s without a
+  valid frame, so a failed switch costs only those 3 s.
 - **Every region gets a read-back CRC** computed by the core after loading. This catches DDR
   corruption from the unmet 300 MHz MIG-side timing (group B in `vcu118_timing_fixes.md`).
 - **Getting back to the loader:** a program that finishes halts the core (crt `ebreak`/`mpause`).
@@ -102,7 +104,9 @@ D=bazel-out/k8-fastbuild-ST-dd8dc713f32d/bin/fpga
 bazel-bin/fpga/build.build_chip_verilator_highmem_rom/com.google.coralnpu_fpga_chip_verilator_0.1/sim-verilator/Vchip_verilator \
   +UARTDPI_LOG_uart1=uart1.log --meminit=rom,$PWD/$D/rom_uart_loader_highmem.vmem
 # Second terminal (the sim is far slower than real time, hence --time-scale):
-python3 fpga/uart_loader.py --port /dev/pts/N --time-scale 10000 \
+bazelisk run //fpga:uart_loader_hello_run -- --port /dev/pts/N --time-scale 10000 --monitor 36000 -v
+# or without Bazel (any current python3; the host's python3 3.6 is no longer supported):
+python3.11 fpga/uart_loader.py --port /dev/pts/N --time-scale 10000 \
   --elf $D/uart_loader_hello.elf --expect "uart_loader_hello PASS" --monitor 36000 -v
 ```
 Run only one sim instance. In the sim, PING reports `DDR NOT calibrated`; that's expected and
@@ -114,7 +118,8 @@ df -h /
 bazelisk build //fpga:build_chip_vcu118_elab_only_highmem_rom
 bazelisk run //fpga:archive_chip_vcu118_bitstream_highmem_rom
 ```
-On the board: open `ttyUSB4` first to see the banner (optional), close it, then run
-`bazelisk run //fpga:uart_loader_hello_run` (default `--port /dev/ttyUSB4`), or by hand
+On the board: open the UART first to see the banner (optional), close it, then run
+`bazelisk run //fpga:uart_loader_hello_run`. The default `--port` is CP2105 interface 1,
+`/dev/serial/by-id/*CP2105*-if01-port0` (currently `/dev/ttyUSB2`; it was `ttyUSB4` until 2026-10-13). Or by hand
 `python3 fpga/uart_loader.py --elf $D/uart_loader_hello.elf`.
 After the program halts, press CPU_RESET before loading again.

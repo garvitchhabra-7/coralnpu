@@ -26,7 +26,7 @@ is solved; the next job is running MobileNet on the board.
 | | |
 |---|---|
 | Board bitstream | `fpga/bitstreams/vcu118_highmem_rom_2026-10-07_183310/`: ROM UART loader, group A timing fix |
-| Program loading | **Works on the board.** `fpga/uart_loader.py` loads ELFs into ITCM/DTCM and raw files into SRAM/DDR over `/dev/ttyUSB4` at 115200 (~11 KB/s), checks every region with a read-back CRC, starts the program and shows its output. See `vcu118_uart_loader.md` |
+| Program loading | **Works on the board.** `fpga/uart_loader.py` loads ELFs into ITCM/DTCM and raw files into SRAM/DDR over the board UART (CP2105 interface 1, now `/dev/ttyUSB2`, was `ttyUSB4`) at 115200 (~11 KB/s), checks every region with a read-back CRC, starts the program and shows its output. See `vcu118_uart_loader.md` |
 | Board tests passed | hello program (ITCM+DTCM), 256 KB random data → DDR with CRC, CPU_RESET → reload |
 | Core | `RvvCoreMiniHighmemAxi` (RVV enabled), `clk_main` 35 MHz (clock table reports 35) |
 | Memory | ITCM 1 MB @ `0x00000000`; DTCM 1 MB @ `0x00100000` (**top 64 KB, `0x001F0000`+, belongs to the loader**: never put loadable data there); ROM 32 KB @ `0x10000000`; SRAM 4 MB @ `0x20000000`; DDR4 2 GB @ `0x80000000` |
@@ -164,7 +164,7 @@ of group B. You can investigate this read-only on the routed checkpoint, without
 - **Don't touch `0x80000000` before calibration:** an early access hangs the crossbar.
 - **The loader banner prints once,** at configuration or after CPU_RESET. It doesn't matter for
   loading: `uart_loader.py` doesn't need it.
-- **Only one program may hold `/dev/ttyUSB4`.** Close `screen` before running `uart_loader.py`.
+- **Only one program may hold the board UART** (`/dev/ttyUSB2`, see above). Close `screen` before running `uart_loader.py`.
 
 ## History: how loading was chosen (2026-10-07)
 
