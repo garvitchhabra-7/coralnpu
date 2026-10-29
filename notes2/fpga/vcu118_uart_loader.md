@@ -56,6 +56,13 @@ A walk through the board-side code: `vcu118_rom_uart_loader_code.md`.
   corruption from the unmet 300 MHz MIG-side timing (group B in `vcu118_timing_fixes.md`).
 - **Getting back to the loader:** a program that finishes halts the core (crt `ebreak`/`mpause`).
   Press **CPU_RESET**, which re-runs autoboot, and the loader comes back.
+  - Without the button (2026-10-29; board: two `uart_loader_hello_run` back to back with no reset,
+    both `PASS`; MobileNet not yet tried): programs that link
+    `//fpga:return_to_loader` (`uart_loader_hello`, all `mobilenet*_vcu118`) jump back to the
+    loader at `0x10000000` once `main` returns, from a `.fini_array` entry, and print
+    `exit code 0x..., back to the ROM loader`. The MobileNet trap handler does the same. It is
+    not a reset: a hung program still needs CPU_RESET, or `fpga/reprogram_vcu118.tcl`, which
+    reprograms the loader bitstream over JTAG.
 
 ## Open risks (check in sim, then on the board)
 

@@ -190,6 +190,20 @@ cc_library(
     hdrs = ["sw/dma.h"],
 )
 
+# For programs loaded with uart_loader.py: when main returns, jump back to the
+# ROM loader instead of halting, so the next load needs no CPU_RESET.
+# alwayslink keeps the .fini_array entry, which nothing references by name.
+cc_library(
+    name = "return_to_loader",
+    srcs = [
+        "sw/return_to_loader.c",
+        "sw/return_to_loader_fini.S",
+    ],
+    hdrs = ["sw/return_to_loader.h"],
+    alwayslink = True,
+    deps = [":uart"],
+)
+
 coralnpu_v2_binary(
     name = "clk_test",
     srcs = ["sw/clk_test.c"],
@@ -1113,6 +1127,7 @@ coralnpu_v2_binary(
     itcm_size_kbytes = 1024,
     deps = [
         ":clk",
+        ":return_to_loader",
         ":uart",
     ],
 )
@@ -1137,6 +1152,7 @@ py_binary(
 _MOBILENET_VCU118_COMMON_DEPS = [
     ":clk",
     ":gpio",
+    ":return_to_loader",
     ":uart",
     "@tflite_micro//tensorflow/lite/micro:micro_framework",
     "@tflite_micro//tensorflow/lite/micro:micro_profiler_interface",

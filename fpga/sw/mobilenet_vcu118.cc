@@ -58,6 +58,7 @@
 #endif
 #include "fpga/sw/clk.h"
 #include "fpga/sw/gpio.h"
+#include "fpga/sw/return_to_loader.h"
 #include "fpga/sw/uart.h"
 #include "tensorflow/lite/core/c/common.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
@@ -291,7 +292,7 @@ uint8_t tensor_arena[kTensorArenaSize]
 int8_t inference_output[kNumClasses] __attribute__((aligned(16)));
 
 // Replaces the crt's weak handler (an ebreak) so a bus error or illegal
-// instruction shows up on the UART.
+// instruction shows up on the UART, then goes back to the ROM loader.
 __attribute__((aligned(4), noreturn)) void coralnpu_exception_handler() {
   uint32_t mcause, mepc, mtval;
   asm volatile("csrr %0, mcause" : "=r"(mcause));
@@ -304,8 +305,7 @@ __attribute__((aligned(4), noreturn)) void coralnpu_exception_handler() {
   uart_puts(" mtval 0x");
   uart_puthex32(mtval);
   uart_puts("\r\nMOBILENET FAIL: trap\r\nMOBILENET DONE\r\n");
-  while (1) {
-  }
+  return_to_loader(0xFFFFFFFFu);
 }
 }
 
