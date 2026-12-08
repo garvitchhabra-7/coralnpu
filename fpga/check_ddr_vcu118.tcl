@@ -4,12 +4,30 @@
 # Usage (repo root):
 #   vivado -mode batch -source fpga/check_ddr_vcu118.tcl
 #   vivado -mode batch -source fpga/check_ddr_vcu118.tcl -tclargs <ltxfile> <serial>
+#
+# The .ltx must match the bitstream on the board. Default: the one next to the
+# newest archived loader bitstream, the same one program_vcu118.tcl programs by
+# default (the last fpga/bitstreams/vcu118_highmem_rom_*/chip_vcu118.ltx).
+# Default serial: set default_serial below to your board's JTAG cable
+# (lsusb -v -d 0403:6014 | grep iSerial).
 
-set default_ltx    "fpga/bitstreams/vcu118_highmem_2026-09-25/chip_vcu118.ltx"
 set default_serial "210308B76D4D"
 
-set ltxfile [expr {[llength $argv] > 0 ? [lindex $argv 0] : $default_ltx}]
-set serial  [expr {[llength $argv] > 1 ? [lindex $argv 1] : $default_serial}]
+# Folder names end in the build time, so the last one in sort order is the newest.
+set archived [lsort [glob -nocomplain -types f [file join \
+        [file dirname [file normalize [info script]]] \
+        bitstreams vcu118_highmem_rom_* chip_vcu118.ltx]]]
+
+if {[llength $argv] > 0} {
+    set ltxfile [lindex $argv 0]
+} elseif {[llength $archived] > 0} {
+    set ltxfile [lindex $archived end]
+} else {
+    puts "ERROR: no probes file given and none archived in fpga/bitstreams/."
+    exit 1
+}
+set serial [expr {[llength $argv] > 1 ? [lindex $argv 1] : $default_serial}]
+puts "Probes file: $ltxfile"
 
 if {![file exists $ltxfile]} {
     puts "ERROR: probes file not found: $ltxfile"

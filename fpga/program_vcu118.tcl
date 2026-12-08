@@ -12,15 +12,31 @@
 #   vivado -mode batch -source fpga/program_vcu118.tcl -tclargs <bitfile>
 #   vivado -mode batch -source fpga/program_vcu118.tcl -tclargs <bitfile> <serial>
 #
-# Run from the repo root (the default bitstream path is relative to it).
+# Default bitstream: the newest UART loader build archived by
+#   bazelisk run //fpga:archive_chip_vcu118_bitstream_highmem_rom
+# i.e. the last fpga/bitstreams/vcu118_highmem_rom_*/chip_vcu118.bit.
+# Default serial: set default_serial below to your board's JTAG cable
+# (lsusb -v -d 0403:6014 | grep iSerial).
 # ==============================================================================
 
-set default_bit    "bazel-bin/fpga/build.build_chip_vcu118_bitstream_highmem/com.google.coralnpu_fpga_chip_vcu118_0.1/synth-vivado/com.google.coralnpu_fpga_chip_vcu118_0.1.bit"
 set default_serial "210308B76D4D"
 set expected_part  "xcvu9p"
 
-set bitfile [expr {[llength $argv] > 0 ? [lindex $argv 0] : $default_bit}]
-set serial  [expr {[llength $argv] > 1 ? [lindex $argv 1] : $default_serial}]
+# Folder names end in the build time, so the last one in sort order is the newest.
+set archived [lsort [glob -nocomplain -types f [file join \
+        [file dirname [file normalize [info script]]] \
+        bitstreams vcu118_highmem_rom_* chip_vcu118.bit]]]
+
+if {[llength $argv] > 0} {
+    set bitfile [lindex $argv 0]
+} elseif {[llength $archived] > 0} {
+    set bitfile [lindex $archived end]
+} else {
+    puts "ERROR: no bitstream given and none archived in fpga/bitstreams/."
+    puts "       Build one with: bazelisk run //fpga:archive_chip_vcu118_bitstream_highmem_rom"
+    exit 1
+}
+set serial [expr {[llength $argv] > 1 ? [lindex $argv 1] : $default_serial}]
 
 puts "\n========================================================="
 puts " CoralNPU VCU118 programmer"
@@ -29,7 +45,7 @@ puts "========================================================="
 # ------------------------------------------------------------------ bitstream
 if {![file exists $bitfile]} {
     puts "ERROR: bitstream not found: $bitfile"
-    puts "       Build it with: bazel build //fpga:build_chip_vcu118_bitstream_highmem"
+    puts "       Build one with: bazelisk run //fpga:archive_chip_vcu118_bitstream_highmem_rom"
     exit 1
 }
 set bitfile [file normalize $bitfile]
