@@ -3,7 +3,7 @@
 
 # Offline CDC check on a routed VCU118 checkpoint. Does NOT touch hardware.
 #
-# Gate for the "group A" constraint in notes2/fpga/vcu118_timing_fixes.md:
+# Gate for the "group A" constraint in fpga/docs/vcu118/05-timing.md:
 # set_max_delay -datapath_only between clk_main and clk_aon / clk_spim_unbuf is
 # only safe if every crossing between them goes through a synchroniser (the
 # Chisel async FIFOs). This script writes:

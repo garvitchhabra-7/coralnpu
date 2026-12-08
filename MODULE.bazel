@@ -252,7 +252,7 @@ http_file(
 )
 
 # MobileNet v2 1.0 224 int8 from Arm's ML-Zoo (Apache-2.0), for the VCU118
-# (notes2/model_porting/mobilenet_v2_vcu118.md). Stored with Git LFS, so the
+# (fpga/docs/vcu118/06-mobilenet.md). Stored with Git LFS, so the
 # URL goes through github.com/.../raw/, not raw.githubusercontent.com. No dots
 # in downloaded_file_path: generate_cc_arrays names the array after the text
 # between the last two dots.
