@@ -281,6 +281,51 @@ module Sram #(
   always @(posedge clock) rvalid_reg <= enable;
   assign rvalid = rvalid_reg;
 
+`elsif USE_BITMEM
+  ///////////////////////////
+  ///// bilib BitMem ////////
+  ///////////////////////////
+  // Storage through bilib's BitMemWm; the top-level project supplies BitMemWmImpl
+  // (simulation model or technology mapping) for PROFILE "coral_tcm".
+  wire [127:0] mem_rdata;
+  wire         mem_hold;
+
+  BitMemWm #(
+      .PROFILE("coral_tcm"),
+      .WIDTH  (128),
+      .HEIGHT (NUM_ENTRIES),
+      .MASK   (16)
+  ) u_mem (
+      .clk_i      (clock),
+      .enable_i   (enable),
+      .isWrite_i  (write),
+      .writeMask_i(wmask),
+      .addr_i     (addr),
+      .writeData_i(wdata),
+      .readData_o (mem_rdata),
+      .hold_o     (mem_hold)
+  );
+
+  // Coral expects rdata to stay valid until the next read; BitMemWm only drives it for one cycle.
+  reg         rd_pending;
+  reg [127:0] rdata_hold;
+  always @(posedge clock) begin
+    rd_pending <= enable & ~write;
+    if (rd_pending) rdata_hold <= mem_rdata;
+  end
+  assign rdata = rd_pending ? mem_rdata : rdata_hold;
+
+  reg rvalid_reg;
+  always @(posedge clock) rvalid_reg <= enable;
+  assign rvalid = rvalid_reg;
+
+`ifndef SYNTHESIS
+  // Coral cannot stall a TCM access: the BitMem implementation must never hold
+  always @(posedge clock) begin
+    if (enable && mem_hold) $error("Sram: BitMemWm asserted hold, which Coral cannot handle");
+  end
+`endif
+
 `else
   ///////////////////////////
   ////// Generic SRAM ///////
