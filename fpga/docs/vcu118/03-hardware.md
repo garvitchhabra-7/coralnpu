@@ -216,11 +216,11 @@ assign gpio_in = {7'b0, ddr_cal_sync_q[1]};
 ### Generated locally, not committed
 
 - **What:** the two pre-synthesized checkpoints (`fpga/ip/ddr4_vcu118/dcp/*.dcp`) are gitignored.
-  Each checkout generates them once.
+  Each checkout generates them once with `gen_ddr4_ip.sh`, from the block design committed in
+  `fpga/ip/ddr4_vcu118/bd/ddr_system_bd/`.
 - **Why:** they contain synthesized Xilinx IP, which the Xilinx license doesn't allow
-  redistributing. The internal Coral repo commits the MIG RTL; the open repo can't.
-- `GENERATING_DDR4_IP.md` also describes an XCI flow (IP regenerated at build time). It isn't
-  used.
+  redistributing. The internal Coral repo commits the MIG RTL; the open repo can't. The block
+  design is only IP settings, so it can be committed.
 
 ### DDR4 pin constraints
 
